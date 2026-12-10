@@ -140,6 +140,38 @@ def test_job_attempt_history_endpoint_is_read_only(tmp_path, monkeypatch):
     assert client.get("/api/v1/jobs/not-a-job/attempts").status_code == 404
 
 
+
+def test_execution_attempt_dispatch_lease_fences_concurrent_operators(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempt-lease.sqlite3"))
+    from app.db import (
+        init_db, create_job, create_execution_attempt, claim_execution_attempt,
+        execution_attempts, connect, update,
+    )
+    init_db()
+    job, created = create_job({
+        "id": str(uuid4()), "idempotency_key": "attempt-lease-job-001",
+        "name": "lease-test", "resource": "gpu", "payload": {},
+        "max_runtime_minutes": 30, "max_cost_usd": 0,
+        "created_at": "2026-12-11T00:00:00+00:00",
+    })
+    assert created is True
+    attempt, created = create_execution_attempt(
+        job["id"], "kaggle", "attempt-lease-provider-key", worker_id="operator-a"
+    )
+    assert created is True
+    assert claim_execution_attempt(attempt["id"], "operator-a") is not None
+    assert claim_execution_attempt(attempt["id"], "operator-b") is None
+
+    with connect() as conn:
+        conn.execute(update(execution_attempts).where(
+            execution_attempts.c.id == attempt["id"]
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    reclaimed = claim_execution_attempt(attempt["id"], "operator-b")
+    assert reclaimed is not None
+    assert reclaimed["worker_id"] == "operator-b"
+
+
 def test_kaggle_quota_endpoint_fails_closed_without_cli_data(monkeypatch):
     from app.providers.kaggle import KaggleKernelProvider
     from app.providers.base import QuotaConfidence, QuotaSnapshot, ResourceKind
