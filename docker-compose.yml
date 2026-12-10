@@ -50,6 +50,9 @@ services:
       OMNIGRID_ARTIFACT_ACCESS_KEY: ${OMNIGRID_ARTIFACT_ACCESS_KEY:-omnigrid}
       OMNIGRID_ARTIFACT_SECRET_KEY: ${OMNIGRID_ARTIFACT_SECRET_KEY:-local-minio-change-me}
       OMNIGRID_ARTIFACT_BUCKET: ${OMNIGRID_ARTIFACT_BUCKET:-omnigrid-artifacts}
+      KAGGLE_KERNEL_TEMPLATE_ROOT: /opt/omnigrid/provider-templates/kaggle
+    volumes:
+      - ./provider-templates/kaggle:/opt/omnigrid/provider-templates/kaggle:ro
     ports:
       - "8000:8000"
     depends_on:
