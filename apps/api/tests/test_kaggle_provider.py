@@ -163,6 +163,14 @@ class FakeArtifactStore:
     def presign_download(self, uri, expires_in=900):
         return f"https://signed.example/checkpoint?ttl={expires_in}"
 
+    def presign_upload(self, key, expires_in=3600):
+        return {
+            "url": "https://signed.example/upload",
+            "fields": {"key": key, "policy": "signed"},
+            "uri": f"s3://omnigrid-artifacts/{key}",
+            "max_bytes": settings.artifact_max_file_bytes,
+        }
+
     def upload_directory(self, directory, prefix):
         files = sorted(path.name for path in Path(directory).iterdir() if path.is_file())
         self.calls.append((prefix, files))
@@ -197,6 +205,37 @@ def test_checkpoint_context_requires_reviewed_internet_enabled_template(monkeypa
     try:
         context = json.loads((workdir / "omnigrid-job.json").read_text())
         assert context["checkpoint_download_url"] == "https://signed.example/checkpoint?ttl=3600"
+    finally:
+        temp.cleanup()
+
+
+def test_checkpoint_upload_context_injects_runtime_and_stable_checkpoint_uri(monkeypatch, tmp_path):
+    prepare_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(settings, "kaggle_checkpointing_enabled", True)
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    template = tmp_path / "templates" / "approved-cpu"
+    metadata_path = template / "kernel-metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata["enable_internet"] = True
+    metadata_path.write_text(json.dumps(metadata))
+    runtime_dir = tmp_path / "templates" / "runtime"
+    runtime_dir.mkdir()
+    runtime_source = runtime_dir / "omnigrid_runtime.py"
+    runtime_source.write_text("# trusted runtime helper\n")
+
+    store = FakeArtifactStore()
+    provider = KaggleKernelProvider(FakeKaggleCLI(), store=store)
+    temp, _, workdir = provider._prepare_template(workload())
+    try:
+        context = json.loads((workdir / "omnigrid-job.json").read_text())
+        assert context["checkpointing_enabled"] is True
+        assert context["checkpoint_uri"] == (
+            "s3://omnigrid-artifacts/kaggle/jobs/"
+            "12345678-1234-5678-1234-567812345678/checkpoints/latest.bin"
+        )
+        assert context["checkpoint_upload"]["url"] == "https://signed.example/upload"
+        assert context["checkpoint_interval_seconds"] == settings.kaggle_checkpoint_interval_seconds
+        assert (workdir / "omnigrid_runtime.py").read_text() == "# trusted runtime helper\n"
     finally:
         temp.cleanup()
 
