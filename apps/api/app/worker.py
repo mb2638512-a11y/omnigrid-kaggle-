@@ -71,13 +71,20 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
                 expected_checkpoint = result_data.get("checkpoint_uri")
                 checkpoint = result_data.get("checkpoint") or {}
                 control = result_data.get("control") or {}
+                if control.get("status") == "completed":
+                    finish_execution_attempt(
+                        attempt["id"], "succeeded", result=result_data,
+                    )
+                    summary["completed"] += 1
+                    continue
                 checkpoint_uri = (
                     control.get("checkpoint_uri")
                     if control.get("status") == "checkpointed"
                     else checkpoint.get("checkpoint_uri")
                 )
                 checkpoint_job_id = checkpoint.get("job_id") or control.get("job_id")
-                if (settings.kaggle_checkpointing_enabled and remaining > 0
+                if (control.get("status") != "budget_exhausted"
+                        and settings.kaggle_checkpointing_enabled and remaining > 0
                         and expected_checkpoint and checkpoint_uri == expected_checkpoint
                         and checkpoint_job_id == job["id"]):
                     finish_execution_attempt(
@@ -136,7 +143,8 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
                 and settings.kaggle_checkpointing_enabled
             )
             if control_status == "checkpointed" or (
-                remaining > 0 and has_verified_checkpoint
+                control_status not in {"completed", "budget_exhausted"}
+                and remaining > 0 and has_verified_checkpoint
             ):
                 if has_verified_checkpoint:
                     finish_execution_attempt(
@@ -250,6 +258,7 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             checkpoint_status = previous_control.get("status") == "checkpointed"
             recoverable_failure = (
                 previous["status"] == "failed"
+                and previous_control.get("status") not in {"completed", "budget_exhausted"}
                 and settings.kaggle_checkpointing_enabled
                 and bool(previous_checkpoint.get("checkpoint_uri"))
             )
