@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 
 from sqlalchemy import (
-    Column, Float, Integer, MetaData, String, Table, Text, UniqueConstraint,
+    Column, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint,
     create_engine, select, update, func, or_, and_
 )
 from sqlalchemy.engine import Engine
@@ -358,3 +358,145 @@ def list_workers(stale_after_seconds: int = 30):
             item["health"] = item["status"]
         result.append(item)
     return result
+
+execution_attempts = Table(
+    "execution_attempts", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("job_id", String(36), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("attempt_number", Integer, nullable=False),
+    Column("provider", String(80), nullable=False),
+    Column("provider_idempotency_key", String(160), nullable=False),
+    Column("status", String(24), nullable=False, server_default="prepared"),
+    Column("worker_id", String(160)),
+    Column("provider_execution_id", String(255)),
+    Column("lease_expires_at", String(40)),
+    Column("error_message", Text),
+    Column("result_json", Text),
+    Column("created_at", String(40), nullable=False),
+    Column("updated_at", String(40), nullable=False),
+    UniqueConstraint("job_id", "attempt_number", name="uq_attempt_job_number"),
+    UniqueConstraint("provider", "provider_idempotency_key",
+                     name="uq_attempt_provider_idempotency"),
+)
+
+
+def create_execution_attempt(job_id: str, provider: str, provider_idempotency_key: str,
+                             worker_id: str | None = None, lease_seconds: int = 120):
+    """Prepare a durable attempt; provider submission remains a separate explicit step."""
+    from uuid import uuid4
+    timestamp = now_iso()
+    lease_until = (datetime.now(timezone.utc) + timedelta(
+        seconds=max(5, min(lease_seconds, 3600))
+    )).isoformat()
+    with connect() as conn:
+        job = conn.execute(
+            select(jobs).where(jobs.c.id == job_id).with_for_update()
+        ).mappings().first()
+        if job is None:
+            raise ValueError("Job does not exist")
+        if job["state"] not in {"queued", "failed"}:
+            raise ValueError("Job is not eligible for a new execution attempt")
+        existing = conn.execute(
+            select(execution_attempts).where(
+                execution_attempts.c.provider == provider,
+                execution_attempts.c.provider_idempotency_key == provider_idempotency_key,
+            )
+        ).mappings().first()
+        if existing is not None:
+            return dict(existing), False
+        last_number = conn.execute(
+            select(func.max(execution_attempts.c.attempt_number)).where(
+                execution_attempts.c.job_id == job_id
+            )
+        ).scalar_one()
+        values = {
+            "id": str(uuid4()), "job_id": job_id,
+            "attempt_number": (last_number or 0) + 1,
+            "provider": provider, "provider_idempotency_key": provider_idempotency_key,
+            "status": "prepared", "worker_id": worker_id,
+            "lease_expires_at": lease_until, "created_at": timestamp,
+            "updated_at": timestamp,
+        }
+        conn.execute(execution_attempts.insert().values(**values))
+        return values, True
+
+
+def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str):
+    """Record provider acceptance and move the job to running atomically."""
+    timestamp = now_iso()
+    with connect() as conn:
+        attempt = conn.execute(
+            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+        ).mappings().first()
+        if attempt is None:
+            return None
+        if attempt["status"] in {"submitted", "running"}:
+            if attempt["provider_execution_id"] != provider_execution_id:
+                raise ValueError("Attempt already references a different provider execution")
+            return dict(attempt)
+        if attempt["status"] != "prepared":
+            raise ValueError("Only a prepared attempt can be submitted")
+        conn.execute(
+            update(execution_attempts).where(
+                execution_attempts.c.id == attempt_id,
+                execution_attempts.c.status == "prepared",
+            ).values(status="submitted", provider_execution_id=provider_execution_id,
+                     updated_at=timestamp, lease_expires_at=None)
+        )
+        conn.execute(
+            update(jobs).where(jobs.c.id == attempt["job_id"]).values(
+                state="running", status_message="Provider accepted execution.",
+                updated_at=timestamp,
+            )
+        )
+        return dict(conn.execute(
+            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+        ).mappings().one())
+
+
+def finish_execution_attempt(attempt_id: str, status: str, error_message: str | None = None,
+                             result: dict | None = None):
+    """Persist a terminal provider result and synchronize the parent job state."""
+    if status not in {"succeeded", "failed", "cancelled", "unknown"}:
+        raise ValueError("Unsupported terminal attempt status")
+    timestamp = now_iso()
+    with connect() as conn:
+        attempt = conn.execute(
+            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+        ).mappings().first()
+        if attempt is None:
+            return None
+        if attempt["status"] in {"succeeded", "failed", "cancelled"}:
+            if attempt["status"] != status:
+                raise ValueError("A terminal execution attempt cannot change outcome")
+            return dict(attempt)
+        conn.execute(
+            update(execution_attempts).where(execution_attempts.c.id == attempt_id).values(
+                status=status, error_message=(error_message or "")[:4000] or None,
+                result_json=json.dumps(result, separators=(",", ":")) if result is not None else None,
+                updated_at=timestamp, lease_expires_at=None,
+            )
+        )
+        if status in {"succeeded", "failed", "cancelled"}:
+            job_state = {"succeeded": "completed", "failed": "failed",
+                         "cancelled": "cancelled"}[status]
+            conn.execute(
+                update(jobs).where(jobs.c.id == attempt["job_id"]).values(
+                    state=job_state,
+                    status_message=f"Execution {status}.",
+                    updated_at=timestamp,
+                )
+            )
+        return dict(conn.execute(
+            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+        ).mappings().one())
+
+
+def list_execution_attempts(job_id: str):
+    with connect() as conn:
+        rows = conn.execute(
+            select(execution_attempts).where(
+                execution_attempts.c.job_id == job_id
+            ).order_by(execution_attempts.c.attempt_number.desc())
+        ).mappings().all()
+    return [dict(row) for row in rows]
