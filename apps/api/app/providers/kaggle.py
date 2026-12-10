@@ -122,7 +122,7 @@ class KaggleKernelProvider:
         if workload.checkpoint_uri:
             if metadata.get("enable_internet") is not True:
                 raise ValueError("Checkpoint restore requires an operator-approved internet-enabled template")
-            checkpoint_download_url = S3ArtifactStore().presign_download(
+            checkpoint_download_url = (self.store or S3ArtifactStore()).presign_download(
                 workload.checkpoint_uri, expires_in=900
             )
         temp = tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-")
