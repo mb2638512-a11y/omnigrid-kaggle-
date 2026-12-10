@@ -15,7 +15,8 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - Operator-triggered manual dispatch and status reconciliation endpoints; dispatch disabled by default.
 - Opt-in Kaggle GPU/TPU queue dispatcher in the leased scheduler; it requires both dispatch switches, verified quota, an operator-configured approved template/accelerator, a finite session-bounded runtime and an explicit zero-dollar job budget.
 - S3-compatible artifact store with MinIO in Docker Compose; completed Kaggle outputs are persisted on status reconciliation.
-- Short-lived signed checkpoint downloads for approved internet-enabled templates when a public HTTPS artifact endpoint is configured.
+- Short-lived signed checkpoint downloads and size-bounded signed checkpoint uploads for approved internet-enabled templates when a public HTTPS artifact endpoint is configured.
+- Kaggle runtime helper for template-managed checkpoint restore/upload, checkpoint intervals, and session-deadline awareness; templates must call its checkpoint API with their own serialization callback.
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
 - CI covers migrations, PostgreSQL persistence, worker safety/fencing, provider adapter tests, artifact storage, Compose config and web production build.
 
@@ -27,7 +28,7 @@ Quota does not prove immediate capacity. If the CLI/account cannot return a vali
 
 The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation. Output files are stored in the configured private S3-compatible bucket.
 
-Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from Kaggle. The local MinIO endpoint is private to Docker and is not reachable from Kaggle; without OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL, checkpoint restore is blocked. Checkpoint creation during a running job, multi-session continuation for a single logical workload, and automatic worker rotation are not yet implemented. The current auto-dispatcher submits one bounded Kaggle session per job; it does not claim unlimited or seamless execution.
+Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from Kaggle. The local MinIO endpoint is private to Docker and is not reachable from Kaggle; without OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL, checkpoint restore is blocked. The runtime SDK enables a reviewed template to upload checkpoints, but the sample smoke-test template does not perform a long-running training workload. Automatic multi-session continuation for one logical job, automatic checkpoint scheduling inside arbitrary user workloads, and worker rotation are not yet implemented. The current auto-dispatcher submits one bounded Kaggle session per job; it does not claim unlimited or seamless execution.
 
 "24/7" describes the target availability of the control plane, not unlimited free Kaggle compute. Continuous compute needs authorized capacity with its own limits and costs.
 
