@@ -49,6 +49,11 @@ def test_attempt_lifecycle_is_idempotent_and_updates_job_atomically(tmp_path, mo
     submitted = mark_execution_attempt_submitted(attempt["id"], "owner/kernel-slug")
     assert submitted["status"] == "submitted"
     assert get_job(job_id)["state"] == "running"
+    replayed_attempt, replayed_created = create_execution_attempt(
+        job_id, "kaggle", key, worker_id="replay-worker"
+    )
+    assert replayed_created is False
+    assert replayed_attempt["id"] == attempt["id"]
 
     finished = finish_execution_attempt(
         attempt["id"], "succeeded", result={"output_uri": "s3://test/output"}
