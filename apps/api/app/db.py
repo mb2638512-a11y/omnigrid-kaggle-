@@ -145,7 +145,7 @@ def create_job(job):
             from sqlalchemy.dialects.sqlite import insert
             result = conn.execute(insert(jobs).values(**values).on_conflict_do_nothing(
                 index_elements=[jobs.c.idempotency_key]
-            ))
+            ).returning(jobs.c.id))
         created = result.scalar_one_or_none() is not None
         if created:
             conn.execute(outbox_events.insert().values(
