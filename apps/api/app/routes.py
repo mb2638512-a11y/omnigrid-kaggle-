@@ -12,7 +12,9 @@ from .placement import plan_placement
 from .providers.base import ResourceKind, WorkloadRequest
 from .providers.kaggle import KaggleKernelProvider
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
-                 queue_summary, cancel_queued_job, list_workers, list_execution_attempts, create_execution_attempt, mark_execution_attempt_submitted, mark_execution_attempt_running, finish_execution_attempt)
+                 queue_summary, cancel_queued_job, list_workers, list_execution_attempts,
+                 create_execution_attempt, claim_execution_attempt, mark_execution_attempt_submitted,
+                 mark_execution_attempt_running, finish_execution_attempt)
 
 async def require_api_access(authorization: str | None = Header(default=None)):
     """Temporary single-token production gate; replace with tenant auth before public launch."""
@@ -197,11 +199,21 @@ async def dispatch_job(job_id: str):
                 "message": "This job already has an active Kaggle execution."}
     attempt_number = len(attempts) + 1
     key = active["provider_idempotency_key"] if active else f"omnigrid:{job_id}:attempt:{attempt_number}"
+    dispatcher_id = f"operator-dispatch:{uuid4()}"
     attempt, created = create_execution_attempt(
-        job_id, "kaggle", key, worker_id="operator-dispatch"
+        job_id, "kaggle", key, worker_id=dispatcher_id
     )
     if attempt["status"] not in {"prepared", "unknown"}:
         return {"job_id": job_id, "attempt": attempt, "submitted": False}
+    claimed = claim_execution_attempt(attempt["id"], dispatcher_id)
+    if claimed is None:
+        current = next((item for item in list_execution_attempts(job_id)
+                        if item["id"] == attempt["id"]), attempt)
+        raise HTTPException(
+            409,
+            "Another dispatcher currently holds the execution attempt lease. Retry after it expires or finishes.",
+        )
+    attempt = claimed
 
     workload = WorkloadRequest(
         job_id=job_id,
