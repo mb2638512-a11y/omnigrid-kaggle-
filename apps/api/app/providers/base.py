@@ -50,6 +50,11 @@ class CapacityOffer:
     available: bool
     observed_at: datetime
     limitations: tuple[str, ...] = ()
+    cost_per_hour_usd: float | None = None
+
+    def __post_init__(self):
+        if self.cost_per_hour_usd is not None and self.cost_per_hour_usd < 0:
+            raise ValueError("hourly cost cannot be negative")
 
 
 @dataclass(frozen=True)
