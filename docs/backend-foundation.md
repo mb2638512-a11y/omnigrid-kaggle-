@@ -31,7 +31,7 @@ Quota remains unknown until a stable machine-readable account quota interface is
 
 ## Remaining production work
 
-- Active scheduler loop, event consumer, durable execution attempts and provider idempotency.
+- Active scheduler loop, event consumer, durable execution attempts and provider idempotency.\n- Read-only fail-closed placement preview is implemented; it requires matching capacity, verified quota, finite runtime, and an explicit cost quote before a candidate can be marked eligible for review.
 - Worker registration, heartbeat, fencing tokens, checkpoint/restore and graceful rotation.
 - Connection-pool tuning, backup/restore, monitoring, operational migration runbooks.
 - Full user authentication, tenant isolation, rate limiting, and production BFF.
