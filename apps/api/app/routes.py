@@ -10,7 +10,7 @@ from .config import settings
 from .kaggle_cli import cli
 from .placement import plan_placement
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
-                 queue_summary, cancel_queued_job)
+                 queue_summary, cancel_queued_job, list_workers)
 
 async def require_api_access(authorization: str | None = Header(default=None)):
     """Temporary single-token production gate; replace with tenant auth before public launch."""
@@ -144,4 +144,17 @@ async def scheduler_preview(limit: int = Query(50, ge=1, le=200)):
         "provider_capacity": "not_configured",
         "items": decisions,
         "message": "Preview only. No provider capacity or quota is currently verified; no jobs were submitted.",
+    }
+
+
+@router.get("/scheduler/workers")
+async def scheduler_workers():
+    """Expose worker liveness from database heartbeats; stale workers are not considered healthy."""
+    items = list_workers(stale_after_seconds=30)
+    return {
+        "items": items,
+        "online": sum(1 for item in items if item["health"] == "online"),
+        "stale": sum(1 for item in items if item["health"] == "stale"),
+        "offline": sum(1 for item in items if item["health"] == "offline"),
+        "dispatch_enabled": False,
     }
