@@ -6,6 +6,7 @@ import pytest
 from app.config import settings
 from app.db import (
     create_execution_attempt,
+    claim_execution_attempt,
     create_job,
     finish_execution_attempt,
     get_job,
@@ -102,3 +103,28 @@ def test_only_one_active_attempt_can_exist_per_job(tmp_path, monkeypatch):
     assert second_created is False
     assert first["id"] == second["id"]
     assert len(list_execution_attempts(job_id)) == 1
+
+
+def test_execution_attempt_dispatch_lease_fences_other_workers(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempt-lease.sqlite3"))
+    init_db()
+    job_id = str(uuid4())
+    create_job({
+        "id": job_id,
+        "idempotency_key": f"lease-job-{job_id}",
+        "name": "lease-fencing",
+        "resource": "gpu",
+        "payload": {"template_id": "approved-gpu"},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    attempt, created = create_execution_attempt(job_id, "kaggle", "lease-provider-key")
+    assert created is True
+    assert attempt["lease_expires_at"] is None
+
+    first = claim_execution_attempt(attempt["id"], "dispatcher-a", lease_seconds=120)
+    assert first["worker_id"] == "dispatcher-a"
+    assert first["lease_expires_at"] is not None
+    assert claim_execution_attempt(attempt["id"], "dispatcher-b") is None
+    renewed = claim_execution_attempt(attempt["id"], "dispatcher-a", lease_seconds=180)
+    assert renewed["worker_id"] == "dispatcher-a"
