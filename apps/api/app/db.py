@@ -379,7 +379,7 @@ def list_workers(stale_after_seconds: int = 30):
 execution_attempts = Table(
     "execution_attempts", metadata,
     Column("id", String(36), primary_key=True),
-    Column("job_id", String(36), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("job_id", Text, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False),
     Column("attempt_number", Integer, nullable=False),
     Column("provider", String(80), nullable=False),
     Column("provider_idempotency_key", String(160), nullable=False),
