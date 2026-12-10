@@ -37,13 +37,56 @@ class KaggleKernelProvider:
         return []
 
     async def read_quota(self, resource: ResourceKind):
-        return QuotaSnapshot(
-            provider=self.name, account_ref=settings.kaggle_kernel_owner or "unverified",
-            resource=resource, limit_hours=None, consumed_hours=None,
-            available_hours=None, window_resets_at=None,
+        unknown = dict(
+            provider=self.name,
+            account_ref=settings.kaggle_kernel_owner or "configured-account-unverified",
+            resource=resource,
+            limit_hours=None,
+            consumed_hours=None,
+            available_hours=None,
+            window_resets_at=None,
             observed_at=datetime.now(timezone.utc),
-            confidence=QuotaConfidence.UNKNOWN, source="not-integrated",
+            confidence=QuotaConfidence.UNKNOWN,
+            source="kaggle quota unavailable or unparseable",
         )
+        if resource == ResourceKind.CPU:
+            return QuotaSnapshot(**unknown)
+        result = await self.client.run(["quota", "--format", "json"])
+        if not result.ok:
+            return QuotaSnapshot(**unknown)
+        try:
+            rows = json.loads(result.stdout)
+            if not isinstance(rows, list):
+                return QuotaSnapshot(**unknown)
+            row = next((item for item in rows
+                        if str(item.get("resource", "")).upper() == resource.value.upper()), None)
+            if row is None:
+                return QuotaSnapshot(**unknown)
+
+            def hours(value):
+                if isinstance(value, str):
+                    value = value.strip().lower().removesuffix("h").strip()
+                number = float(value)
+                if not (number >= 0 and number < float("inf")):
+                    raise ValueError("quota hours must be finite and non-negative")
+                return number
+
+            refresh = row.get("refreshAt")
+            refresh_at = datetime.fromisoformat(refresh.replace("Z", "+00:00")) if refresh else None
+            return QuotaSnapshot(
+                provider=self.name,
+                account_ref=settings.kaggle_kernel_owner or "configured-account",
+                resource=resource,
+                limit_hours=hours(row["total"]),
+                consumed_hours=hours(row["used"]),
+                available_hours=hours(row["remaining"]),
+                window_resets_at=refresh_at,
+                observed_at=datetime.now(timezone.utc),
+                confidence=QuotaConfidence.VERIFIED,
+                source="official kaggle quota --format json",
+            )
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+            return QuotaSnapshot(**unknown)
 
     def _prepare_template(self, workload):
         if not settings.kaggle_kernel_template_root:
