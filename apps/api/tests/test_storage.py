@@ -79,3 +79,23 @@ def test_upload_directory_rejects_symlinked_root(tmp_path, monkeypatch):
     link.symlink_to(real, target_is_directory=True)
     with pytest.raises(ValueError, match="cannot be a symlink"):
         S3ArtifactStore(FakeS3()).upload_directory(link, "safe/prefix")
+
+
+def test_default_s3_client_uses_path_style_for_minio(monkeypatch):
+    import boto3
+
+    monkeypatch.setattr(settings, "artifact_s3_access_key", "test-access")
+    monkeypatch.setattr(settings, "artifact_s3_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "artifact_s3_endpoint_url", "http://minio:9000")
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    captured = {}
+    client = FakeS3()
+
+    def fake_client(service, **kwargs):
+        captured.update(kwargs)
+        return client
+
+    monkeypatch.setattr(boto3, "client", fake_client)
+    store = S3ArtifactStore()
+    assert store.client is client
+    assert captured["config"].s3["addressing_style"] == "path"
