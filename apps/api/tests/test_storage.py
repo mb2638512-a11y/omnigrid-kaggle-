@@ -24,6 +24,12 @@ class FakeS3:
     def generate_presigned_url(self, operation, Params, ExpiresIn):
         return f"https://signed.example/{Params['Bucket']}/{Params['Key']}?ttl={ExpiresIn}"
 
+    def generate_presigned_post(self, **kwargs):
+        return {
+            "url": "https://signed.example/upload",
+            "fields": {"key": kwargs["Key"], "Content-Type": "application/octet-stream", "policy": "signed"},
+        }
+
 
 def test_upload_file_and_directory_to_configured_bucket(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
@@ -102,6 +108,18 @@ def test_default_s3_client_uses_path_style_for_minio(monkeypatch):
     store = S3ArtifactStore()
     assert store.client is client
     assert captured["config"].s3["addressing_style"] == "path"
+
+
+def test_checkpoint_upload_url_is_https_bucket_scoped_and_size_bounded(monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(settings, "artifact_max_file_bytes", 1024)
+    store = S3ArtifactStore(FakeS3())
+    result = store.presign_upload("kaggle/jobs/job-1/checkpoints/latest.bin", expires_in=200000)
+    assert result["url"] == "https://signed.example/upload"
+    assert result["uri"] == "s3://omnigrid-artifacts/kaggle/jobs/job-1/checkpoints/latest.bin"
+    assert result["max_bytes"] == 1024
+    with pytest.raises(ValueError, match="safe relative"):
+        store.presign_upload("../escape.bin")
 
 
 def test_checkpoint_download_url_is_short_lived_and_bucket_scoped(monkeypatch):
