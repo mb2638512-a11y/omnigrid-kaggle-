@@ -5,26 +5,31 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 ## Current implementation
 
 - Responsive Next.js dashboard and FastAPI control plane.
-- PostgreSQL + SQLite persistence with Alembic migrations.
+- PostgreSQL + SQLite persistence with Alembic migrations through revision 0004.
 - Idempotent job intake and atomic transactional outbox.
-- Database-backed scheduler lease and outbox reconciliation worker.
-- Worker registry with heartbeat, stale-worker detection, and graceful offline state.
+- Database-backed scheduler lease renewal, independent worker, and heartbeat registry.
+- Durable execution-attempt ledger with idempotency keys and atomic job state transitions.
 - Read-only fail-closed placement preview and worker health endpoint.
-- Kaggle CLI diagnostics, own-kernel listing/status/logs.
-- CI for migrations, PostgreSQL persistence, worker safety, and web production build.
+- Gated Kaggle kernel adapter for pre-approved, server-side templates using the official CLI push/status/logs commands.
+- Dashboard shows live worker heartbeats and queue metrics.
+- CI covers migrations, PostgreSQL persistence, worker safety, provider adapter tests, and web production build.
 
 ## Important current boundary
 
-The background worker reconciles accepted jobs and keeps them queued when verified provider capacity is unavailable. **It does not launch Kaggle jobs.** Kaggle quota remains unknown and interactive session start/stop is not claimed. The API does not execute arbitrary workload payloads.
+The scheduler worker is still an outbox reconciler and does not dispatch jobs. The Kaggle adapter is implemented but dispatch remains disabled and it is not wired into the scheduler. It accepts only pre-approved server-side template directories; it never writes user payloads into executable source.
+
+Kaggle quota/capacity is deliberately reported as unknown. The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation, and output files are not yet persisted to durable object storage.
 
 "24/7" describes the target availability of the control plane, not unlimited free Kaggle compute. Continuous compute needs authorized capacity with its own limits and costs.
 
 ## Local development
 
-1. Copy `.env.example` to `.env`.
-2. Set a strong local `POSTGRES_PASSWORD`.
+1. Copy .env.example to .env.
+2. Set a strong local POSTGRES_PASSWORD.
 3. Configure Kaggle credentials only on the API host.
-4. Run `docker compose up --build`.
-5. Open `http://localhost:3000`; API docs: `http://localhost:8000/docs`.
+4. Place reviewed templates under KAGGLE_KERNEL_TEMPLATE_ROOT, each with kernel-metadata.json and its declared code file.
+5. Keep OMNIGRID_KAGGLE_DISPATCH_ENABLED=false until account access, quota, template behavior, and output recovery are verified.
+6. Run docker compose up --build.
+7. Open http://localhost:3000; API docs: http://localhost:8000/docs.
 
-The Compose worker starts after the API is healthy and polls the durable outbox every 10 seconds. Worker liveness is available at `/api/v1/scheduler/workers`. Do not expose the current API publicly; multi-user authentication and tenant isolation are not complete.
+The Compose worker starts after the API is healthy and polls the durable outbox every 10 seconds. Worker liveness is available at /api/v1/scheduler/workers. Do not expose the current API publicly; multi-user authentication and tenant isolation are not complete.
