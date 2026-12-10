@@ -93,3 +93,21 @@ def test_manual_dispatch_refuses_unknown_quota(monkeypatch, tmp_path):
     assert response.status_code == 409
     assert get_job(job_id)["state"] == "queued"
     assert list_execution_attempts(job_id) == []
+
+
+def test_manual_dispatch_preflights_template_before_creating_attempt(monkeypatch, tmp_path):
+    configure_dispatch(monkeypatch, tmp_path)
+    async def verified_quota(self, resource):
+        return QuotaSnapshot(
+            provider="kaggle", account_ref="test-account", resource=resource,
+            limit_hours=10, consumed_hours=2, available_hours=8,
+            window_resets_at=None, observed_at=datetime.now(timezone.utc),
+            confidence=QuotaConfidence.VERIFIED, source="test",
+        )
+    monkeypatch.setattr(KaggleKernelProvider, "read_quota", verified_quota)
+    job_id = str(uuid4())
+    make_job(job_id, f"preflight-{job_id}")
+    response = TestClient(app).post(f"/api/v1/jobs/{job_id}/dispatch")
+    assert response.status_code == 409
+    assert "preflight failed" in response.json()["detail"].lower()
+    assert list_execution_attempts(job_id) == []
