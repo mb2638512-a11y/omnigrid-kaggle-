@@ -35,13 +35,14 @@ class S3ArtifactStore:
         return str(path)
 
     def upload_file(self, local_path: str | Path, key: str) -> str:
+        # Validate the remote destination before inspecting or reading the local source.
+        safe_key = self._safe_key(key)
         path = Path(local_path)
         if not path.is_file() or path.is_symlink():
             raise ValueError("Artifact source must be a regular non-symlink file")
         size = path.stat().st_size
         if size > settings.artifact_max_file_bytes:
             raise ValueError("Artifact exceeds the configured per-file size limit")
-        safe_key = self._safe_key(key)
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self.client.upload_file(
             str(path), self.bucket, safe_key,
