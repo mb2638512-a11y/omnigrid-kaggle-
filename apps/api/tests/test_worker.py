@@ -167,3 +167,103 @@ def test_worker_auto_dispatch_keeps_job_queued_when_quota_is_unknown(tmp_path, m
     result = run_once(holder_id="unknown-quota-worker")
     assert result["dispatch"]["blocked"] == 1
     assert get_job(job_id)["state"] == "queued"
+
+
+def test_worker_chains_checkpointed_kaggle_session_with_remaining_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from app.providers.base import (
+        ExecutionRef, ExecutionStatus, QuotaConfidence, QuotaSnapshot, ResourceKind,
+    )
+    from app.db import (
+        claim_execution_attempt, create_execution_attempt,
+        list_execution_attempts, mark_execution_attempt_submitted,
+    )
+
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "session-chain.sqlite3"))
+    _configure_auto_dispatch(monkeypatch)
+    monkeypatch.setattr(settings, "kaggle_checkpointing_enabled", True)
+    init_db()
+
+    checkpoint_uri = (
+        "s3://omnigrid-artifacts/kaggle/jobs/"
+        "00000000-0000-0000-0000-000000000001/checkpoints/latest.bin"
+    )
+
+    class FakeProvider:
+        def __init__(self):
+            self.client = SimpleNamespace(executable=True, configured=lambda: True)
+            self.submitted_workloads = []
+
+        async def get_status(self, execution_id):
+            return ExecutionStatus(execution_id, "completed")
+
+        async def collect_outputs_with_control(self, execution_id):
+            return {
+                "artifacts": ["s3://omnigrid-artifacts/kaggle/outputs/result.json"],
+                "control": {
+                    "schema_version": 1, "status": "checkpointed",
+                    "checkpoint_uri": checkpoint_uri,
+                },
+            }
+
+        async def read_quota(self, resource):
+            return QuotaSnapshot(
+                provider="kaggle", account_ref="test-owner", resource=resource,
+                limit_hours=30, consumed_hours=2, available_hours=28,
+                window_resets_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+                observed_at=datetime.now(timezone.utc),
+                confidence=QuotaConfidence.VERIFIED, source="test",
+            )
+
+        def validate_workload(self, workload):
+            assert workload.checkpoint_uri == checkpoint_uri
+            assert workload.total_runtime_minutes == 1000
+            assert workload.remaining_runtime_minutes == 280
+            assert workload.max_runtime_minutes == 280
+            return True
+
+        async def submit(self, workload):
+            self.submitted_workloads.append(workload)
+            return ExecutionRef(
+                "kaggle", "test-owner/omnigrid-second-session",
+                datetime.now(timezone.utc),
+                metadata={"checkpoint_uri": checkpoint_uri, "checkpointing_enabled": True},
+            )
+
+    fake = FakeProvider()
+    monkeypatch.setattr("app.worker.KaggleKernelProvider", lambda: fake)
+    job_id = "00000000-0000-0000-0000-000000000001"
+    create_job({
+        "id": job_id, "idempotency_key": "long-job-session-chain-001",
+        "name": "long-training-job", "resource": "gpu", "payload": {},
+        "max_runtime_minutes": 1000, "max_cost_usd": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    first, _ = create_execution_attempt(job_id, "kaggle", "long-job-attempt-1")
+    dispatcher = "seed-dispatcher"
+    assert claim_execution_attempt(first["id"], dispatcher) is not None
+    mark_execution_attempt_submitted(
+        first["id"], "test-owner/omnigrid-first-session",
+        worker_id=dispatcher,
+        result={
+            "checkpoint_uri": checkpoint_uri,
+            "checkpointing_enabled": True,
+            "session_runtime_minutes": 720,
+            "total_runtime_minutes": 1000,
+            "remaining_runtime_minutes": 280,
+        },
+    )
+
+    result = run_once(holder_id="session-chain-worker")
+    attempts = list_execution_attempts(job_id)
+    assert result["reconcile"]["continued"] == 1
+    assert result["dispatch"]["submitted"] == 1
+    assert len(attempts) == 2
+    assert attempts[0]["status"] == "submitted"
+    assert attempts[0]["provider_execution_id"] == "test-owner/omnigrid-second-session"
+    assert attempts[1]["status"] == "succeeded"
+    assert attempts[1]["result"]["remaining_runtime_minutes"] == 280
+    assert get_job(job_id)["state"] == "running"
+    assert fake.submitted_workloads[0].max_runtime_minutes == 280
