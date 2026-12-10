@@ -4,7 +4,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0003_worker_registry"
-down_revision = "0002_outbox_scheduler"
+down_revision = "0002_outbox_scheduler_leases"
 branch_labels = None
 depends_on = None
 
