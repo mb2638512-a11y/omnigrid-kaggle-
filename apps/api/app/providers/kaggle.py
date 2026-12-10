@@ -330,7 +330,9 @@ class KaggleKernelProvider:
             if not result.ok:
                 raise RuntimeError((result.stderr or result.stdout or "Kaggle output download failed")[-3000:])
             control = None
+            checkpoint = None
             control_path = Path(output_dir) / "omnigrid-control.json"
+            checkpoint_path = Path(output_dir) / "omnigrid-checkpoint.json"
             if control_path.is_file() and not control_path.is_symlink():
                 if control_path.stat().st_size > 16384:
                     raise ValueError("OMNIGRID control manifest exceeds the 16 KiB limit")
@@ -342,9 +344,20 @@ class KaggleKernelProvider:
                         control = candidate
                 except (ValueError, OSError):
                     control = None
+            if checkpoint_path.is_file() and not checkpoint_path.is_symlink():
+                if checkpoint_path.stat().st_size > 16384:
+                    raise ValueError("OMNIGRID checkpoint manifest exceeds the 16 KiB limit")
+                try:
+                    candidate = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                    if (isinstance(candidate, dict)
+                            and candidate.get("schema_version") == 1
+                            and isinstance(candidate.get("checkpoint_uri"), str)):
+                        checkpoint = candidate
+                except (ValueError, OSError):
+                    checkpoint = None
             prefix = f"kaggle/{execution_id}/outputs"
             artifacts = await asyncio.to_thread(store.upload_directory, output_dir, prefix)
-            return {"artifacts": artifacts, "control": control}
+            return {"artifacts": artifacts, "control": control, "checkpoint": checkpoint}
 
     async def collect_outputs(self, execution_id: str):
         result = await self.collect_outputs_with_control(execution_id)
