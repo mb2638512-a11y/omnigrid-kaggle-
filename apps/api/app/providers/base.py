@@ -68,6 +68,7 @@ class WorkloadRequest:
     max_cost_usd: float | None = None
     checkpoint_uri: str | None = None
     idempotency_key: str | None = None
+    template_id: str | None = None
 
 
 @dataclass(frozen=True)
