@@ -59,6 +59,7 @@ def test_attempt_lifecycle_is_idempotent_and_updates_job_atomically(tmp_path, mo
         attempt["id"], "succeeded", result={"output_uri": "s3://test/output"}
     )
     assert finished["status"] == "succeeded"
+    assert finished["result"] == {"output_uri": "s3://test/output"}
     assert get_job(job_id)["state"] == "completed"
     assert len(list_execution_attempts(job_id)) == 1
 
