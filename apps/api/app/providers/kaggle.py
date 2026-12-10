@@ -238,7 +238,17 @@ class KaggleKernelProvider:
             result = await self.client.run(args, timeout=settings.kaggle_command_timeout_seconds)
             if not result.ok:
                 raise RuntimeError((result.stderr or result.stdout or "Kaggle submission failed")[-4000:])
-            return ExecutionRef(self.name, kernel_ref, datetime.now(timezone.utc))
+            context = json.loads((workdir / "omnigrid-job.json").read_text(encoding="utf-8"))
+            return ExecutionRef(
+                self.name,
+                kernel_ref,
+                datetime.now(timezone.utc),
+                metadata={
+                    "checkpoint_uri": context.get("checkpoint_uri"),
+                    "session_runtime_minutes": workload.max_runtime_minutes,
+                    "checkpointing_enabled": context.get("checkpointing_enabled", False),
+                },
+            )
         finally:
             temp.cleanup()
 
