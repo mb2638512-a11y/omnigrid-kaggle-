@@ -15,6 +15,8 @@ from .db import (
     audit,
     claim_outbox_events,
     get_job,
+    heartbeat_worker,
+    mark_worker_offline,
     release_scheduler_lease,
     retry_outbox_event,
 )
@@ -25,6 +27,7 @@ WORKER_ID = os.getenv("OMNIGRID_WORKER_ID") or f"{socket.gethostname()}-{uuid4()
 
 def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
     """Run one leased reconciliation cycle; returns a compact operational summary."""
+    heartbeat_worker(holder_id, role="scheduler", details={"dispatch_enabled": False})
     if not acquire_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=30):
         return {"lease_acquired": False, "claimed": 0, "acknowledged": 0, "retried": 0}
 
@@ -70,10 +73,13 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
 
 
 async def run_forever(interval_seconds: int = 10):
-    while True:
-        summary = run_once()
-        print(summary, flush=True)
-        await asyncio.sleep(max(2, interval_seconds))
+    try:
+        while True:
+            summary = run_once()
+            print(summary, flush=True)
+            await asyncio.sleep(max(2, interval_seconds))
+    finally:
+        mark_worker_offline(WORKER_ID)
 
 
 def main():
@@ -83,6 +89,7 @@ def main():
     args = parser.parse_args()
     if args.once:
         print(run_once(), flush=True)
+        mark_worker_offline(WORKER_ID)
     else:
         asyncio.run(run_forever(args.interval))
 
