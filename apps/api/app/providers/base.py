@@ -69,6 +69,7 @@ class WorkloadRequest:
     checkpoint_uri: str | None = None
     idempotency_key: str | None = None
     template_id: str | None = None
+    payload: dict | None = None
 
 
 @dataclass(frozen=True)
