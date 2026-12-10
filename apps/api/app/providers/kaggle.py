@@ -131,6 +131,25 @@ class KaggleKernelProvider:
         (workdir / "kernel-metadata.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
         )
+        payload = workload.payload or {}
+        payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        if len(payload_bytes) > 16384:
+            temp.cleanup()
+            raise ValueError("Workload parameter payload exceeds the 16 KiB limit")
+        job_context = {
+            "schema_version": 1,
+            "job_id": workload.job_id,
+            "resource": workload.resource.value,
+            "max_runtime_minutes": workload.max_runtime_minutes,
+            "max_cost_usd": workload.max_cost_usd,
+            "checkpoint_uri": workload.checkpoint_uri,
+            "template_id": template_id,
+            "parameters": payload,
+            "output_prefix": f"kaggle/{kernel_ref}/outputs",
+        }
+        (workdir / "omnigrid-job.json").write_text(
+            json.dumps(job_context, indent=2), encoding="utf-8"
+        )
         return temp, kernel_ref, workdir
 
     async def submit(self, workload: WorkloadRequest):
