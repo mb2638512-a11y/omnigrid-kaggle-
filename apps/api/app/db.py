@@ -289,3 +289,72 @@ def retry_outbox_event(event_id: int, holder_id: str, error: str) -> bool:
             )
         )
     return result.rowcount == 1
+
+worker_instances = Table(
+    "worker_instances", metadata,
+    Column("worker_id", String(160), primary_key=True),
+    Column("role", String(80), nullable=False),
+    Column("status", String(24), nullable=False, server_default="online"),
+    Column("started_at", String(40), nullable=False),
+    Column("last_heartbeat_at", String(40), nullable=False),
+    Column("metadata_json", Text, nullable=False, server_default="{}"),
+)
+
+
+def heartbeat_worker(worker_id: str, role: str = "scheduler", details: dict | None = None):
+    """Create or refresh a worker registration without resetting its first-seen time."""
+    timestamp = now_iso()
+    values = {
+        "worker_id": worker_id,
+        "role": role,
+        "status": "online",
+        "started_at": timestamp,
+        "last_heartbeat_at": timestamp,
+        "metadata_json": json.dumps(details or {}, separators=(",", ":")),
+    }
+    with connect() as conn:
+        if conn.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        statement = insert(worker_instances).values(**values)
+        statement = statement.on_conflict_do_update(
+            index_elements=[worker_instances.c.worker_id],
+            set_={
+                "role": role,
+                "status": "online",
+                "last_heartbeat_at": timestamp,
+                "metadata_json": values["metadata_json"],
+            },
+        )
+        conn.execute(statement)
+
+
+def mark_worker_offline(worker_id: str):
+    with connect() as conn:
+        result = conn.execute(
+            update(worker_instances)
+            .where(worker_instances.c.worker_id == worker_id)
+            .values(status="offline", last_heartbeat_at=now_iso())
+        )
+    return result.rowcount == 1
+
+
+def list_workers(stale_after_seconds: int = 30):
+    cutoff = (datetime.now(timezone.utc) - timedelta(
+        seconds=max(5, min(stale_after_seconds, 3600))
+    )).isoformat()
+    with connect() as conn:
+        rows = conn.execute(
+            select(worker_instances).order_by(worker_instances.c.worker_id)
+        ).mappings().all()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json"))
+        if item["status"] == "online" and item["last_heartbeat_at"] < cutoff:
+            item["health"] = "stale"
+        else:
+            item["health"] = item["status"]
+        result.append(item)
+    return result
