@@ -490,7 +490,7 @@ def claim_execution_attempt(attempt_id: str, worker_id: str, lease_seconds: int 
     return serialize_attempt(result) if result else None
 
 
-def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str, worker_id: str | None = None):
+def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str, worker_id: str | None = None, result: dict | None = None):
     """Record provider acceptance and move the job to running atomically."""
     timestamp = now_iso()
     with connect() as conn:
@@ -513,12 +513,19 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
             return serialize_attempt(attempt)
         if attempt["status"] not in {"prepared", "unknown"}:
             raise ValueError("Only a prepared or unknown attempt can be reconciled")
+        attempt_values = {
+            "status": "submitted",
+            "provider_execution_id": provider_execution_id,
+            "updated_at": timestamp,
+            "lease_expires_at": None,
+        }
+        if result is not None:
+            attempt_values["result_json"] = json.dumps(result, separators=(",", ":"))
         conn.execute(
             update(execution_attempts).where(
                 execution_attempts.c.id == attempt_id,
                 execution_attempts.c.status.in_(("prepared", "unknown")),
-            ).values(status="submitted", provider_execution_id=provider_execution_id,
-                     updated_at=timestamp, lease_expires_at=None)
+            ).values(**attempt_values)
         )
         conn.execute(
             update(jobs).where(jobs.c.id == attempt["job_id"]).values(
@@ -561,10 +568,15 @@ def mark_execution_attempt_running(attempt_id: str):
 
 
 def finish_execution_attempt(attempt_id: str, status: str, error_message: str | None = None,
-                             result: dict | None = None, worker_id: str | None = None):
+                             result: dict | None = None, worker_id: str | None = None,
+                             job_state_override: str | None = None):
     """Persist a terminal provider result and synchronize the parent job state."""
     if status not in {"succeeded", "failed", "cancelled", "unknown"}:
         raise ValueError("Unsupported terminal attempt status")
+    if job_state_override is not None and not (
+        status == "succeeded" and job_state_override == "queued"
+    ):
+        raise ValueError("Only successful checkpointed attempts may requeue a job")
     timestamp = now_iso()
     with connect() as conn:
         attempt = conn.execute(
@@ -592,6 +604,14 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
                         updated_at=timestamp,
                     )
                 )
+                if job_state_override == "queued":
+                    conn.execute(
+                        update(jobs).where(jobs.c.id == attempt["job_id"]).values(
+                            state="queued",
+                            status_message="Checkpoint saved; queued for the next Kaggle session.",
+                            updated_at=timestamp,
+                        )
+                    )
                 return serialize_attempt(conn.execute(
                     select(execution_attempts).where(
                         execution_attempts.c.id == attempt_id
@@ -606,12 +626,18 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
             )
         )
         if status in {"succeeded", "failed", "cancelled"}:
-            job_state = {"succeeded": "completed", "failed": "failed",
-                         "cancelled": "cancelled"}[status]
+            job_state = job_state_override or {
+                "succeeded": "completed", "failed": "failed",
+                "cancelled": "cancelled",
+            }[status]
+            message = (
+                "Checkpoint saved; queued for the next Kaggle session."
+                if job_state == "queued" else f"Execution {status}."
+            )
             conn.execute(
                 update(jobs).where(jobs.c.id == attempt["job_id"]).values(
                     state=job_state,
-                    status_message=f"Execution {status}.",
+                    status_message=message,
                     updated_at=timestamp,
                 )
             )
