@@ -85,10 +85,16 @@ class KaggleKernelProvider:
             if not isinstance(refresh, str) or not refresh:
                 return QuotaSnapshot(**unknown)
             refresh_at = datetime.fromisoformat(refresh.replace("Z", "+00:00"))
+            if refresh_at.tzinfo is None or refresh_at <= datetime.now(timezone.utc):
+                return QuotaSnapshot(**unknown)
             total_hours = hours(row["total"])
             used_hours = hours(row["used"])
             remaining_hours = hours(row["remaining"])
-            if used_hours > total_hours or remaining_hours > total_hours:
+            if (
+                used_hours > total_hours
+                or remaining_hours > total_hours
+                or abs((used_hours + remaining_hours) - total_hours) > 0.05
+            ):
                 return QuotaSnapshot(**unknown)
             return QuotaSnapshot(
                 provider=self.name,
