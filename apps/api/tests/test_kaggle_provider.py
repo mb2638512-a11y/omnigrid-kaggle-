@@ -211,6 +211,14 @@ def test_checkpoint_context_requires_reviewed_internet_enabled_template(monkeypa
     from dataclasses import replace
 
     prepare_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(settings, "kaggle_checkpointing_enabled", True)
+    template_code = tmp_path / "templates" / "approved-cpu" / "kernel.py"
+    template_code.write_text(
+        "from omnigrid_runtime import OmniGridRuntime\n"
+        "runtime.restore_checkpoint('state.bin')\n"
+        "runtime.prepare_continuation(save_state)\n"
+        "runtime.mark_completed()\n"
+    )
     work = workload()
     work = replace(work, checkpoint_uri="s3://omnigrid-artifacts/checkpoints/model.bin")
     provider = KaggleKernelProvider(FakeKaggleCLI(), store=FakeArtifactStore())
