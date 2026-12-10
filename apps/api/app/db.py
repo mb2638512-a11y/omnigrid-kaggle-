@@ -538,7 +538,7 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
         if attempt["status"] in {"succeeded", "failed", "cancelled"}:
             if attempt["status"] != status:
                 raise ValueError("A terminal execution attempt cannot change outcome")
-            return dict(attempt)
+            return serialize_attempt(attempt)
         conn.execute(
             update(execution_attempts).where(execution_attempts.c.id == attempt_id).values(
                 status=status, error_message=(error_message or "")[:4000] or None,
@@ -556,7 +556,7 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
                     updated_at=timestamp,
                 )
             )
-        return dict(conn.execute(
+        return serialize_attempt(conn.execute(
             select(execution_attempts).where(execution_attempts.c.id == attempt_id)
         ).mappings().one())
 
