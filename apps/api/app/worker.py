@@ -45,6 +45,8 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
     for job in list_jobs(200):
         if job["state"] != "running" or summary["examined"] >= max(1, min(batch_size, 100)):
             continue
+        if not renew_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=120):
+            break
         attempts = list_execution_attempts(job["id"])
         attempt = next((item for item in attempts if item["status"] in {"submitted", "running"}), None)
         if not attempt or not attempt.get("provider_execution_id"):
@@ -214,6 +216,8 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
     quota_cache = {}
     candidates = [job for job in list_jobs(200) if job["state"] == "queued"]
     for job in candidates[:max(1, min(batch_size, 50))]:
+        if not renew_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=120):
+            break
         summary["examined"] += 1
         resource_value = job.get("resource")
         if resource_value not in {"gpu", "tpu"}:
