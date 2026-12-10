@@ -22,6 +22,13 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
 - CI covers migrations, PostgreSQL persistence, worker safety/fencing, provider adapter tests, artifact storage, Compose config and web production build.
 
+## Autonomous operator foundation
+
+- Optional persistent Ollama service behind the Compose `ai` profile; model weights are kept in a named volume.
+- Configurable OpenAI-compatible LLM gateway and a schema-constrained operations planner.
+- Authenticated `/api/v1/operator/health` and `/api/v1/operator/plan` endpoints.
+- The current LLM layer is planning-only: it cannot execute shell commands, change provider settings, access secrets or spend money. A deterministic policy engine and audited action executor are required before autonomous mutations are enabled. See [autonomous operator architecture](docs/autonomous-operator.md).
+
 ## Important current boundary
 
 The scheduler worker can automatically dispatch eligible Kaggle CPU/GPU/TPU jobs only when both `OMNIGRID_KAGGLE_DISPATCH_ENABLED=true` and `OMNIGRID_KAGGLE_AUTO_DISPATCH_ENABLED=true` are explicitly set. The server must also have Kaggle credentials, a configured owner and an approved resource-specific template; GPU/TPU require an explicit accelerator. A resource is eligible only when the official Kaggle CLI exposes a fresh, internally consistent quota snapshot. If CPU quota is not exposed for the account, CPU jobs stay queued rather than assuming unlimited CPU capacity. Each job needs a finite runtime, explicit zero-dollar budget and verified remaining quota. The manual operator dispatch endpoint remains separately available when dispatch is enabled.
