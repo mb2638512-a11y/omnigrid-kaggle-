@@ -223,17 +223,18 @@ async def job_attempts(job_id: str):
 
 @router.post("/jobs/{job_id}/dispatch")
 async def dispatch_job(job_id: str):
-    """Operator-triggered Kaggle submission; never called automatically by the scheduler."""
+    """Operator-triggered Kaggle session submission with quota-aware continuation."""
     if not settings.kaggle_dispatch_enabled:
         raise HTTPException(503, "Kaggle dispatch is disabled by server configuration.")
     job = get_job(job_id)
     if job is None:
         raise HTTPException(404, "Job not found.")
     if job["state"] not in {"queued", "failed"}:
-        raise HTTPException(409, "Only queued or failed jobs can be dispatched.")
+        raise HTTPException(409, "Only queued or checkpointed jobs can be dispatched.")
     if job["resource"] not in {"gpu", "tpu"}:
         raise HTTPException(409, "Kaggle dispatch currently requires a GPU or TPU quota snapshot.")
-    if not isinstance(job["max_runtime_minutes"], int) or job["max_runtime_minutes"] <= 0:
+    total_runtime = job.get("max_runtime_minutes")
+    if not isinstance(total_runtime, int) or total_runtime <= 0:
         raise HTTPException(409, "A finite maximum runtime is required.")
     if job["max_cost_usd"] != 0:
         raise HTTPException(409, "Manual Kaggle dispatch requires an explicit zero-dollar budget.")
@@ -245,78 +246,81 @@ async def dispatch_job(job_id: str):
     if not settings.kaggle_kernel_template_root or not settings.kaggle_kernel_owner:
         raise HTTPException(503, "Kaggle template root and kernel owner are not configured.")
 
-    provider = KaggleKernelProvider()
-    resource = ResourceKind(job["resource"])
-    quota = await provider.read_quota(resource)
-    required_hours = job["max_runtime_minutes"] / 60
-    if quota.confidence.value != "verified" or quota.available_hours is None:
-        raise HTTPException(409, "Kaggle quota is unknown; this job remains queued.")
-    if quota.available_hours < required_hours:
-        raise HTTPException(409, "Verified Kaggle quota is below the requested runtime.")
-
-    max_minutes = settings.kaggle_max_tpu_minutes if resource == ResourceKind.TPU else settings.kaggle_max_cpu_gpu_minutes
-    if job["max_runtime_minutes"] > max_minutes:
-        raise HTTPException(409, "Requested runtime exceeds the configured Kaggle safety cap.")
-    if resource == ResourceKind.GPU and not settings.kaggle_gpu_accelerator:
-        raise HTTPException(503, "KAGGLE_GPU_ACCELERATOR must be explicitly configured.")
-    if resource == ResourceKind.TPU and not settings.kaggle_tpu_accelerator:
-        raise HTTPException(503, "KAGGLE_TPU_ACCELERATOR must be explicitly configured.")
-
     attempts = list_execution_attempts(job_id)
     active = next((item for item in attempts if item["status"] in
                    {"prepared", "submitted", "running", "unknown"}), None)
     if active and active["status"] in {"submitted", "running"}:
         return {"job_id": job_id, "attempt": active, "submitted": True,
                 "message": "This job already has an active Kaggle execution."}
-    attempt_number = len(attempts) + 1
+
+    remaining_runtime = total_runtime
+    checkpoint_uri = job.get("checkpoint_uri")
+    previous = attempts[0] if attempts else None
+    if previous and previous["status"] == "succeeded":
+        previous_result = previous.get("result") or {}
+        previous_control = previous_result.get("control") or {}
+        if previous_control.get("status") != "checkpointed":
+            raise HTTPException(409, "Previous Kaggle attempt did not produce a resumable checkpoint.")
+        remaining_runtime = int(previous_result.get("remaining_runtime_minutes") or 0)
+        checkpoint_uri = previous_control.get("checkpoint_uri") or previous_result.get("checkpoint_uri")
+    if remaining_runtime <= 0:
+        raise HTTPException(409, "No logical runtime budget remains for another Kaggle session.")
+
+    provider = KaggleKernelProvider()
+    resource = ResourceKind(job["resource"])
+    quota = await provider.read_quota(resource)
+    if quota.confidence.value != "verified" or quota.available_hours is None:
+        raise HTTPException(409, "Kaggle quota is unknown; this job remains queued.")
+    max_session = (
+        settings.kaggle_max_tpu_minutes
+        if resource == ResourceKind.TPU else settings.kaggle_max_cpu_gpu_minutes
+    )
+    session_runtime = min(remaining_runtime, max_session, int(quota.available_hours * 60))
+    if session_runtime <= 0:
+        raise HTTPException(409, "Verified Kaggle quota is insufficient for a session.")
+    if remaining_runtime > session_runtime and not settings.kaggle_checkpointing_enabled:
+        raise HTTPException(409, "This workload needs multiple sessions; enable checkpointing and use a reviewed resumable template.")
+    if resource == ResourceKind.GPU and not settings.kaggle_gpu_accelerator:
+        raise HTTPException(503, "KAGGLE_GPU_ACCELERATOR must be explicitly configured.")
+    if resource == ResourceKind.TPU and not settings.kaggle_tpu_accelerator:
+        raise HTTPException(503, "KAGGLE_TPU_ACCELERATOR must be explicitly configured.")
+
+    attempt_number = active["attempt_number"] if active else len(attempts) + 1
     key = active["provider_idempotency_key"] if active else f"omnigrid:{job_id}:attempt:{attempt_number}"
-    preflight_workload = WorkloadRequest(
+    workload = WorkloadRequest(
         job_id=job_id,
         resource=resource,
-        max_runtime_minutes=job["max_runtime_minutes"],
+        max_runtime_minutes=session_runtime,
         max_cost_usd=job["max_cost_usd"],
-        checkpoint_uri=job.get("checkpoint_uri"),
+        checkpoint_uri=checkpoint_uri,
         idempotency_key=key,
         template_id=template_id,
         payload=job.get("payload") or {},
+        total_runtime_minutes=total_runtime,
+        remaining_runtime_minutes=remaining_runtime,
     )
     try:
-        provider.validate_workload(preflight_workload)
+        provider.validate_workload(workload)
     except Exception as exc:
         raise HTTPException(409, f"Provider template preflight failed: {str(exc)[:500]}")
+
     dispatcher_id = f"operator-dispatch:{uuid4()}"
-    attempt, created = create_execution_attempt(
-        job_id, "kaggle", key, worker_id=dispatcher_id
-    )
+    attempt, _ = create_execution_attempt(job_id, "kaggle", key, worker_id=dispatcher_id)
     if attempt["status"] not in {"prepared", "unknown"}:
         return {"job_id": job_id, "attempt": attempt, "submitted": False}
     claimed = claim_execution_attempt(attempt["id"], dispatcher_id)
     if claimed is None:
-        current = next((item for item in list_execution_attempts(job_id)
-                        if item["id"] == attempt["id"]), attempt)
         raise HTTPException(
             409,
             "Another dispatcher currently holds the execution attempt lease. Retry after it expires or finishes.",
         )
-    attempt = claimed
-
-    workload = WorkloadRequest(
-        job_id=job_id,
-        resource=resource,
-        max_runtime_minutes=job["max_runtime_minutes"],
-        max_cost_usd=job["max_cost_usd"],
-        checkpoint_uri=job.get("checkpoint_uri"),
-        idempotency_key=attempt["provider_idempotency_key"],
-        template_id=template_id,
-        payload=job.get("payload") or {},
-    )
     try:
         execution = await provider.submit(workload)
         submission_result = dict(execution.metadata or {})
         submission_result.update({
-            "total_runtime_minutes": job["max_runtime_minutes"],
-            "session_runtime_minutes": job["max_runtime_minutes"],
-            "remaining_runtime_minutes": 0,
+            "total_runtime_minutes": total_runtime,
+            "session_runtime_minutes": session_runtime,
+            "remaining_runtime_minutes": max(0, remaining_runtime - session_runtime),
         })
         saved = mark_execution_attempt_submitted(
             attempt["id"], execution.execution_id,
@@ -324,10 +328,14 @@ async def dispatch_job(job_id: str):
         )
         audit("job.kaggle.submitted", job_id, {
             "attempt_id": attempt["id"], "kernel_ref": execution.execution_id,
+            "session_runtime_minutes": session_runtime,
+            "remaining_runtime_minutes": max(0, remaining_runtime - session_runtime),
             "quota_remaining_hours_at_submit": quota.available_hours,
         }, actor="operator")
-        return {"job_id": job_id, "attempt": saved, "submitted": True,
-                "message": "Kaggle accepted or reconciled the private kernel reference."}
+        return {
+            "job_id": job_id, "attempt": saved, "submitted": True,
+            "message": "Kaggle accepted or reconciled the private kernel session.",
+        }
     except Exception as exc:
         try:
             finish_execution_attempt(
