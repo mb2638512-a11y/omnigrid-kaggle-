@@ -13,6 +13,7 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - Kaggle weekly GPU/TPU quota query through official CLI JSON output, with unknown fallback.
 - Gated Kaggle kernel adapter for reviewed server-side templates, including a sample private GPU smoke-test template.
 - Operator-triggered manual dispatch and status reconciliation endpoints; dispatch disabled by default.
+- Opt-in Kaggle GPU/TPU queue dispatcher in the leased scheduler; it requires both dispatch switches, verified quota, an operator-configured approved template/accelerator, a finite session-bounded runtime and an explicit zero-dollar job budget.
 - S3-compatible artifact store with MinIO in Docker Compose; completed Kaggle outputs are persisted on status reconciliation.
 - Short-lived signed checkpoint downloads for approved internet-enabled templates when a public HTTPS artifact endpoint is configured.
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
@@ -20,13 +21,13 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 
 ## Important current boundary
 
-The scheduler worker does not dispatch jobs automatically. Manual Kaggle dispatch is a guarded operator action, not automatic scheduling. It requires an explicit server-side feature flag, credentials, verified GPU/TPU quota, a zero-dollar budget, and an approved template. It is not enabled by default.
+The scheduler worker can automatically dispatch eligible Kaggle GPU/TPU jobs only when both `OMNIGRID_KAGGLE_DISPATCH_ENABLED=true` and `OMNIGRID_KAGGLE_AUTO_DISPATCH_ENABLED=true` are explicitly set. The server must also have Kaggle credentials, a configured owner, resource accelerator, and approved resource-specific template IDs. Each job must request a finite runtime within one Kaggle session cap, an explicit zero-dollar budget, and verified remaining quota. Unknown or insufficient quota, CPU jobs, missing templates, and over-cap runtimes remain queued. The manual operator dispatch endpoint remains separately available when dispatch is enabled.
 
 Quota does not prove immediate capacity. If the CLI/account cannot return a valid quota snapshot, OMNIGRID reports unknown and blocks manual dispatch. The adapter does not execute user-supplied source code. It writes job parameters to a JSON context file for reviewed templates to read as data.
 
 The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation. Output files are stored in the configured private S3-compatible bucket.
 
-Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from Kaggle. The local MinIO endpoint is private to Docker and is not reachable from Kaggle; without OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL, checkpoint restore is blocked. Checkpoint creation during a running job and automatic worker rotation are not yet implemented.
+Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from Kaggle. The local MinIO endpoint is private to Docker and is not reachable from Kaggle; without OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL, checkpoint restore is blocked. Checkpoint creation during a running job, multi-session continuation for a single logical workload, and automatic worker rotation are not yet implemented. The current auto-dispatcher submits one bounded Kaggle session per job; it does not claim unlimited or seamless execution.
 
 "24/7" describes the target availability of the control plane, not unlimited free Kaggle compute. Continuous compute needs authorized capacity with its own limits and costs.
 
