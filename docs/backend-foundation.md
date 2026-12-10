@@ -2,49 +2,48 @@
 
 ## Current implementation
 
-- FastAPI application with a SQLAlchemy database layer supporting PostgreSQL and SQLite.
+- FastAPI application with SQLAlchemy persistence for PostgreSQL and SQLite.
 - Docker Compose starts PostgreSQL 16 and waits for its health check before starting the API.
-- Alembic versioned schema migration is included; the API container runs `alembic upgrade head` before Uvicorn starts.
-- CI smoke-tests the migration on SQLite and exercises the migration plus persistence against a PostgreSQL service.
-- Server-side Kaggle CLI adapter using subprocess argument arrays (never shell interpolation).
-- Credential detection for current `KAGGLE_API_TOKEN`, legacy username/key, and local CLI credential files.
-- Read-only diagnostics, own-kernel listing, kernel status, kernel logs, and audit history.
-- Command timeouts and bounded output capture.
-- CORS allow-list configured by `CORS_ORIGINS`.
+- Alembic schema migrations run before the API container starts.
+- Migration 0001 creates audit and jobs; migration 0002 creates the transactional outbox and scheduler leases.
+- CI smoke-tests migrations on SQLite and runs PostgreSQL migration/persistence tests before API/scheduler tests.
+- Server-side Kaggle CLI adapter with bounded subprocess execution, credential detection, and read-only diagnostics/kernel listing/status/logs.
+- Durable job intake with idempotency keys and atomic job + outbox-event insertion.
+- Outbox claim/ack/retry primitives with bounded leases and attempt tracking.
+- Exclusive named scheduler leases with expiry, renewal by current holder, and owner-only release.
+- Responsive dashboard showing provider diagnostics and queue state.
 
 ## Database and migrations
 
-Set `DATABASE_URL` to a SQLAlchemy URL. Docker Compose configures PostgreSQL using the `POSTGRES_*` variables. The API uses the `postgresql+psycopg` driver. If `DATABASE_URL` is omitted, the API uses the SQLite `DATABASE_PATH` for local development and tests.
+Set `DATABASE_URL` to a SQLAlchemy URL. Docker Compose configures PostgreSQL using `POSTGRES_*`. If omitted, local development and tests use `DATABASE_PATH` SQLite.
 
-The initial Alembic revision creates the audit and workload tables and their indexes. Docker startup applies migrations before serving API traffic. The existing `init_db` bootstrap remains idempotent for direct local/test startup. Do not point Alembic at a database with pre-existing unmanaged tables without first checking its schema; this initial migration is intended for a new database, and no automatic SQLite-to-PostgreSQL data migration is provided.
+The job row and `job.accepted` outbox event commit in one transaction. PostgreSQL workers claim events using `FOR UPDATE SKIP LOCKED`; claims are owner-scoped and expire so abandoned events can be retried. Scheduler leases are acquired atomically using dialect-native upserts.
 
-The job intake uses a unique idempotency-key constraint and an atomic conflict-safe insert, so concurrent identical submissions converge on one stored job record. This prevents duplicate intake, not duplicate provider execution.
+Alembic revisions are the authoritative deployment schema path. Do not point Alembic at an existing database with unmanaged tables without first checking its schema. No automatic SQLite-to-PostgreSQL data migration is provided.
 
-Still required before a multi-instance production rollout: transactional outbox, distributed scheduler leases, connection-pool tuning, backup/restore procedures, operational migration runbooks, and controlled migration of any existing SQLite records.
+These are coordination primitives, not an active scheduler. There is no background dispatcher or provider execution enabled yet. Exactly-once provider execution is not promised; consumers and provider adapters must be idempotent.
 
 ## Verified Kaggle interface
 
-The integration uses the official Kaggle CLI. Current documented kernel commands include list, push/update, pull, output, status, logs, and delete. This milestone deliberately enables only read operations. Kernel push requires a metadata-backed project directory and will be implemented with validation and explicit confirmation. Delete is intentionally not exposed.
+The integration uses the official Kaggle CLI. This milestone enables only read operations: diagnostics, own-kernel listing, status, and logs. Kernel push requires metadata-backed project validation and remains disabled. Delete is not exposed.
 
-The CLI's current authentication methods include OAuth, `KAGGLE_API_TOKEN`, the access-token file, and legacy API key credentials. Configure secrets on the API host, never in the web client or repository.
+Quota remains unknown until a stable machine-readable account quota interface is verified. No generic interactive session start/stop control is claimed.
 
-## Known limitations
+## Remaining production work
 
-- Quota is reported as unknown until a stable machine-readable interface is confirmed and tested.
-- The CLI documents notebook/kernel operations, not a generic always-on interactive session start/stop API. OMNIGRID does not claim to control interactive browser sessions.
-- Kaggle sessions are temporary and quota-limited; no 24/7 availability promise is made.
-- PostgreSQL and initial schema migrations are implemented, but backups, pool sizing, outbox, scheduler leases, and production operations are not complete.
-- The current API is a development foundation. Do not expose it publicly until user authentication, CSRF policy (if cookie auth is added), rate limits, and deployment secrets are configured.
+- Active scheduler loop, event consumer, durable execution attempts and provider idempotency.
+- Worker registration, heartbeat, fencing tokens, checkpoint/restore and graceful rotation.
+- Connection-pool tuning, backup/restore, monitoring, operational migration runbooks.
+- Full user authentication, tenant isolation, rate limiting, and production BFF.
+- Verified Kaggle execution lifecycle and quota-aware admission control.
 
 ## Local setup
 
 1. Copy `.env.example` to `.env`.
-2. For local Docker Compose, change `POSTGRES_PASSWORD` from its development fallback to a strong local secret.
-3. Add `KAGGLE_API_TOKEN` on the API host, or configure Kaggle OAuth/access-token file.
-4. Run `docker compose up --build`; the API container migrates PostgreSQL before starting.
-5. Open `http://localhost:3000` and API docs at `http://localhost:8000/docs`.
-6. Verify `GET /health`, then `GET /api/v1/kaggle/status`, then explicitly run `POST /api/v1/kaggle/diagnostics`.
+2. Change `POSTGRES_PASSWORD` from the development fallback.
+3. Add Kaggle credentials only to the API host environment.
+4. Run `docker compose up --build`; Alembic applies migrations before Uvicorn.
+5. Open `http://localhost:3000`; API docs are at `http://localhost:8000/docs`.
+6. Verify `GET /health` and inspect `GET /api/v1/kaggle/status`.
 
-For tests outside Docker, leave `DATABASE_URL` unset to use temporary SQLite databases. To run migrations manually from `apps/api`, set `DATABASE_URL` and run `alembic upgrade head`.
-
-Never paste a token into chat or a browser form.
+Never paste a token into chat or a browser form. Do not expose the current API publicly.
