@@ -234,7 +234,18 @@ async def dispatch_job(job_id: str):
         return {"job_id": job_id, "attempt": saved, "submitted": True,
                 "message": "Kaggle accepted or reconciled the private kernel reference."}
     except Exception as exc:
-        finish_execution_attempt(attempt["id"], "unknown", error_message=str(exc), worker_id=dispatcher_id)
+        try:
+            finish_execution_attempt(
+                attempt["id"], "unknown", error_message=str(exc), worker_id=dispatcher_id
+            )
+        except ValueError:
+            audit("job.kaggle.dispatcher_lease_lost", job_id, {
+                "attempt_id": attempt["id"], "reason": str(exc)[:1000],
+            }, actor="operator")
+            raise HTTPException(
+                409,
+                "Dispatcher lease expired or was taken over. Another dispatcher must reconcile the provider status.",
+            )
         audit("job.kaggle.submission_unknown", job_id, {
             "attempt_id": attempt["id"], "reason": str(exc)[:1000],
         }, actor="operator")
