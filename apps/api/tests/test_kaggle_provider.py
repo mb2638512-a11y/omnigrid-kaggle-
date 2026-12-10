@@ -13,11 +13,12 @@ from app.providers.kaggle import KaggleKernelProvider
 class FakeKaggleCLI:
     executable = "/usr/bin/kaggle"
 
-    def __init__(self, missing_before_push=False, quota_output=None):
+    def __init__(self, missing_before_push=False, quota_output=None, control_manifest=None):
         self.calls = []
         self.missing_before_push = missing_before_push
         self.checked_missing = False
         self.quota_output = quota_output
+        self.control_manifest = control_manifest
 
     def configured(self):
         return True
@@ -48,6 +49,8 @@ class FakeKaggleCLI:
         if args[:2] == ["kernels", "output"]:
             folder = Path(args[args.index("--path") + 1])
             (folder / "result.txt").write_text("saved output")
+            if self.control_manifest is not None:
+                (folder / "omnigrid-control.json").write_text(json.dumps(self.control_manifest))
             return CommandResult(True, 0, "downloaded", "")
         return CommandResult(False, 1, "", "unsupported")
 
@@ -185,6 +188,23 @@ def test_kaggle_output_download_is_persisted_to_artifact_store():
         "s3://omnigrid-artifacts/kaggle/test-owner/example-kernel/outputs/result.txt"
     ]
     assert store.calls[0][1] == ["result.txt"]
+
+
+def test_kaggle_output_collection_parses_checkpoint_control_manifest():
+    store = FakeArtifactStore()
+    control = {
+        "schema_version": 1, "job_id": "job-1",
+        "status": "checkpointed",
+        "checkpoint_uri": "s3://omnigrid-artifacts/kaggle/jobs/job-1/checkpoints/latest.bin",
+    }
+    provider = KaggleKernelProvider(
+        FakeKaggleCLI(control_manifest=control), store=store
+    )
+    result = asyncio.run(
+        provider.collect_outputs_with_control("test-owner/example-kernel")
+    )
+    assert result["control"] == control
+    assert any(uri.endswith("/omnigrid-control.json") for uri in result["artifacts"])
 
 
 def test_checkpoint_context_requires_reviewed_internet_enabled_template(monkeypatch, tmp_path):
