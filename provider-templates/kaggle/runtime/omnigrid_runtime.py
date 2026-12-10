@@ -114,6 +114,7 @@ class OmniGridRuntime:
         if not uri:
             raise RuntimeError("Checkpoint upload succeeded but no checkpoint URI was provided")
         manifest = {
+            "schema_version": 1,
             "job_id": self.context.get("job_id"),
             "checkpoint_uri": uri,
             "size_bytes": size,
