@@ -463,12 +463,12 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
             if attempt["provider_execution_id"] != provider_execution_id:
                 raise ValueError("Attempt already references a different provider execution")
             return dict(attempt)
-        if attempt["status"] != "prepared":
-            raise ValueError("Only a prepared attempt can be submitted")
+        if attempt["status"] not in {"prepared", "unknown"}:
+            raise ValueError("Only a prepared or unknown attempt can be reconciled")
         conn.execute(
             update(execution_attempts).where(
                 execution_attempts.c.id == attempt_id,
-                execution_attempts.c.status == "prepared",
+                execution_attempts.c.status.in_(("prepared", "unknown")),
             ).values(status="submitted", provider_execution_id=provider_execution_id,
                      updated_at=timestamp, lease_expires_at=None)
         )
