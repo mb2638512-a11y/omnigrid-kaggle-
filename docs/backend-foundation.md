@@ -2,30 +2,33 @@
 
 ## Current implementation
 
-- FastAPI control plane with PostgreSQL/SQLite persistence and Alembic migrations.
+- FastAPI control plane with PostgreSQL/SQLite persistence and Alembic migrations through 0004.
 - Docker Compose PostgreSQL, API, independent scheduler worker, and web app.
-- Kaggle CLI diagnostics, own-kernel listing/status/logs; read-only.
+- Kaggle CLI diagnostics, own-kernel listing/status/logs; read-only route surface.
 - Durable idempotent job intake and atomic transactional outbox.
-- Bounded outbox claims, owner-scoped ack/retry, and scheduler leases.
-- Independent worker loop with worker registry, heartbeats, and graceful offline status.
-- Worker liveness endpoint: `GET /api/v1/scheduler/workers`.
-- Read-only fail-closed placement preview.
-- Responsive dashboard and CI.
+- Bounded outbox claims, owner-scoped ack/retry, scheduler lease renewal, and worker heartbeats.
+- Worker registry with stale-worker detection and graceful offline status.
+- Durable execution-attempt records, provider-scoped idempotency, and atomic attempt/job transitions.
+- Gated Kaggle kernel adapter for reviewed local templates; disabled by default and not yet connected to scheduler dispatch.
+- Read-only fail-closed placement preview and responsive dashboard with live worker health.
 
 ## Worker behavior
 
-The Compose worker starts only after the API is healthy, ensuring Alembic migrations have run. It polls every 10 seconds, records a heartbeat, acquires the scheduler lease, reconciles accepted outbox events, writes audit records, and leaves jobs queued while provider capacity is unverified. The API reports stale workers after 30 seconds without a heartbeat. No job is submitted to Kaggle and no payload is executed.
+The Compose worker starts only after the API is healthy, ensuring Alembic migrations have run. It polls every 10 seconds, records a unique worker heartbeat, acquires and renews the scheduler lease, reconciles accepted outbox events, writes audit records, and leaves jobs queued while provider capacity is unverified. The API reports stale workers after 30 seconds without a heartbeat. No job is dispatched by the worker yet.
 
-## Verified Kaggle interface
+## Kaggle adapter boundary
 
-The official Kaggle CLI integration currently enables diagnostics, own-kernel listing, status, and logs only. Kernel push is not enabled. Account quota remains unknown until a stable machine-readable quota interface is verified. No generic interactive session start/stop control is claimed.
+The adapter uses the official Kaggle CLI kernels push, kernels status, and kernels logs commands. Submission is gated by a server-side flag, server-side credentials, an owner setting, a finite runtime limit, and a reviewed template directory. It creates private per-attempt kernel references and checks status before push to avoid a duplicate version after a lost submit response.
+
+The adapter reports unknown quota and no capacity offer. Output download is not yet connected to durable object storage. The CLI reference lists kernel deletion but no safe execution-stop command; OMNIGRID does not map deletion to cancellation. Dispatch remains disabled and scheduler integration is not complete.
 
 ## Remaining production work
 
-- Durable execution attempts, provider idempotency, and job state transitions.
-- Verified Kaggle kernel submission and status lifecycle.
+- Verify account quota and accelerator selection using the actual Kaggle account.
+- Wire dispatcher only after quota/capacity/cost and idempotency are proven.
+- Persist downloaded outputs to object storage with checksums, limits, and retention.
+- Worker registration/fencing for execution ownership and lease-expiry recovery.
 - Checkpoint/restore and graceful worker rotation.
-- Backup/restore, connection-pool tuning, monitoring and operational runbooks.
-- Full user authentication, tenant isolation, rate limits and production BFF.
+- Backup/restore, monitoring, rate limits, full user authentication, tenant isolation, and production BFF.
 
 Do not expose the current API publicly or represent it as a 24/7 compute service yet.
