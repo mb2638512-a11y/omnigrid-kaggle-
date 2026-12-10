@@ -149,6 +149,14 @@ class KaggleKernelProvider:
         checkpoint_upload = None
         checkpoint_uri = workload.checkpoint_uri
         artifact_store = self.store
+        checkpointing_required = bool(
+            settings.kaggle_checkpointing_enabled
+            and (
+                workload.checkpoint_uri
+                or (remaining_runtime and workload.max_runtime_minutes
+                    and remaining_runtime > workload.max_runtime_minutes)
+            )
+        )
         if workload.checkpoint_uri:
             if metadata.get("enable_internet") is not True:
                 raise ValueError("Checkpoint restore requires an operator-approved internet-enabled template")
@@ -156,7 +164,7 @@ class KaggleKernelProvider:
             checkpoint_download_url = artifact_store.presign_download(
                 workload.checkpoint_uri, expires_in=3600
             )
-        if settings.kaggle_checkpointing_enabled:
+        if checkpointing_required:
             if metadata.get("enable_internet") is not True:
                 raise ValueError("Checkpoint upload requires an operator-approved internet-enabled template")
             artifact_store = artifact_store or S3ArtifactStore()
