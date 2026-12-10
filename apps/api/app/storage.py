@@ -80,6 +80,20 @@ class S3ArtifactStore:
                 objects.append(self.upload_file(path, f"{safe_prefix}/{relative}"))
         return objects
 
+    def presign_download(self, uri: str, expires_in: int = 900) -> str:
+        parsed = urlparse(uri)
+        if parsed.scheme != "s3" or parsed.netloc != self.bucket:
+            raise ValueError("Checkpoint URI must reference the configured S3 bucket")
+        key = self._safe_key(parsed.path.lstrip("/"))
+        metadata = self.client.head_object(Bucket=self.bucket, Key=key)
+        if metadata.get("ContentLength", 0) > settings.artifact_max_file_bytes:
+            raise ValueError("Checkpoint exceeds the configured per-file size limit")
+        return self.client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self.bucket, "Key": key},
+            ExpiresIn=max(60, min(expires_in, 3600)),
+        )
+
     def download_uri(self, uri: str, destination: str | Path) -> Path:
         parsed = urlparse(uri)
         if parsed.scheme != "s3" or parsed.netloc != self.bucket:
