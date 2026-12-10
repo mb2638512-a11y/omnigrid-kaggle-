@@ -123,7 +123,32 @@ class OmniGridRuntime:
         self.last_checkpoint_monotonic = time.monotonic()
         return uri
 
+    def _write_control_manifest(self, status: str, checkpoint_uri: str | None = None):
+        if status not in {"checkpointed", "completed"}:
+            raise ValueError("Unsupported OMNIGRID control status")
+        manifest = {
+            "schema_version": 1,
+            "job_id": self.context.get("job_id"),
+            "status": status,
+            "checkpoint_uri": checkpoint_uri,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        Path.cwd().joinpath("omnigrid-control.json").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8"
+        )
+        return manifest
+
+    def prepare_continuation(self, save_callback) -> str:
+        """Save and upload state, then mark this session ready for a new Kaggle session."""
+        checkpoint_uri = self.upload_checkpoint(save_callback())
+        self._write_control_manifest("checkpointed", checkpoint_uri)
+        return checkpoint_uri
+
+    def mark_completed(self):
+        """Explicitly tell OMNIGRID that the logical workload is complete."""
+        return self._write_control_manifest("completed")
+
     def checkpoint(self, save_callback) -> str:
-        """Call the template's serializer, upload the resulting file, and return its URI."""
+        """Upload a periodic checkpoint without declaring the logical workload complete."""
         checkpoint_path = save_callback()
         return self.upload_checkpoint(checkpoint_path)
