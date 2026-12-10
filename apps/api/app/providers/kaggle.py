@@ -59,8 +59,6 @@ class KaggleKernelProvider:
             confidence=QuotaConfidence.UNKNOWN,
             source="kaggle quota unavailable or unparseable",
         )
-        if resource == ResourceKind.CPU:
-            return QuotaSnapshot(**unknown)
         result = await self.client.run(["quota", "--format", "json"])
         if not result.ok:
             return QuotaSnapshot(**unknown)
