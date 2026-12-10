@@ -2,51 +2,50 @@
 
 ## Current scope
 
-The API accepts workload descriptions and persists them before acknowledging requests. It does not execute arbitrary user code or submit jobs to Kaggle.
+The API accepts workload descriptions and persists them before acknowledging requests. It does not execute arbitrary user code.
 
 Endpoints:
-- `POST /api/v1/jobs` — accept a job with an `Idempotency-Key` header.
-- `GET /api/v1/jobs` — list jobs and queue counts.
-- `GET /api/v1/jobs/{job_id}` — retrieve a job.
-- `POST /api/v1/jobs/{job_id}/cancel` — cancel only while queued.
-- `GET /api/v1/scheduler/preview` — read-only fail-closed placement preview.
-- `GET /api/v1/scheduler/workers` — worker heartbeat and liveness summary.
+- POST /api/v1/jobs — accept a job with an Idempotency-Key header.
+- GET /api/v1/jobs — list jobs and queue counts.
+- GET /api/v1/jobs/{job_id} — retrieve a job.
+- GET /api/v1/jobs/{job_id}/attempts — inspect durable execution attempts.
+- POST /api/v1/jobs/{job_id}/cancel — cancel only while queued.
+- GET /api/v1/scheduler/preview — read-only fail-closed placement preview.
+- GET /api/v1/scheduler/workers — worker heartbeat and liveness summary.
 
 ## Persistence and outbox
 
-PostgreSQL is used by Docker Compose; SQLite remains available for local tests. Alembic migrations create audit/jobs (0001), outbox/scheduler leases (0002), and worker registry (0003).
+PostgreSQL is used by Docker Compose; SQLite remains available for local tests. Alembic migrations create audit/jobs (0001), outbox/scheduler leases (0002), worker registry (0003), and execution attempts (0004).
 
-Job insertion and its `job.accepted` outbox event commit in one transaction. Outbox events are claimed in bounded batches, owner-scoped, and retried after errors or lease expiry. PostgreSQL uses `FOR UPDATE SKIP LOCKED`.
+Job insertion and its job.accepted outbox event commit in one transaction. Outbox events are claimed in bounded batches, owner-scoped, and retried after errors or lease expiry. PostgreSQL uses FOR UPDATE SKIP LOCKED.
+
+## Execution attempt ledger
+
+Attempts are prepared separately from submission. Each attempt has a job-scoped attempt number, provider, provider idempotency key, worker ID, lease expiry, provider execution reference, status, error and result fields. Provider idempotency keys are unique per provider. Provider acceptance moves the attempt to submitted and the job to running in one transaction. Terminal results update both records atomically. Replaying the same terminal result is safe; changing a terminal outcome is rejected.
+
+The ledger is storage and state-transition infrastructure only. No attempt is currently created by the scheduler because provider dispatch is disabled.
 
 ## Scheduler and worker
 
-The Compose worker starts after the API health check (which is reached only after database migrations). It polls every 10 seconds.
+The Compose worker starts after the API health check (which is reached only after migrations). It polls every 10 seconds, uses unique worker IDs, sends heartbeats, acquires and renews a database-backed scheduler lease, and reconciles accepted outbox events. It leaves jobs queued when no verified provider capacity exists.
 
-Each cycle:
-1. Upserts its worker heartbeat.
-2. Acquires the exclusive database-backed scheduler lease.
-3. Claims a bounded outbox batch.
-4. Validates each accepted job record.
-5. Writes a `scheduler.deferred` audit event if no verified provider capacity is configured.
-6. Acknowledges successfully reconciled events and releases the scheduler lease.
+The worker registry reports online, stale (heartbeat older than 30 seconds), and offline workers. Graceful shutdown marks the worker offline. Hard crashes become stale.
 
-The worker registry records role, status, first-seen time, last heartbeat, and non-secret metadata. `GET /api/v1/scheduler/workers` reports workers as online, stale, or offline; stale means the heartbeat is older than 30 seconds. Graceful shutdown marks the worker offline. A hard crash is detected as stale after the threshold.
+## Kaggle adapter
 
-This is an active outbox consumer, not a provider dispatcher. Jobs remain queued. No Kaggle execution, arbitrary payload execution, or capacity claim occurs.
+A separate adapter is implemented against the official Kaggle CLI for pre-approved server-side templates. It uses kernels push, kernels status, and kernels logs; dispatch is disabled by default and not wired to the scheduler. It refuses arbitrary user source, requires a finite runtime, creates private kernel references, and reconciles a prior kernel status before pushing again with the same idempotency key.
 
-## Placement preview
-
-Placement requires matching available resources, verified quota, finite runtime, and explicit cost. Unknown capacity/quota/cost fails closed. Preview never submits work.
+Quota and capacity remain unknown. Output download is not yet connected to durable object storage. The CLI exposes kernel deletion but no safe run-stop command, so deletion is not treated as cancellation.
 
 ## Deliberate limitations
 
-- `dispatch_enabled` remains false.
-- No Kaggle execution lifecycle or machine-readable quota integration is verified.
-- No durable execution attempts, provider idempotency, checkpoints, restore, or traffic cutover.
-- Outbox processing is at-least-once; handlers must remain idempotent.
+- dispatch_enabled remains false in the scheduler.
+- No verified Kaggle account quota/capacity integration.
+- No durable object storage for output/checkpoints.
+- No worker execution fencing or checkpoint/restore/traffic cutover.
 - The temporary production bearer token is not multi-user authentication or tenant isolation.
 - The dashboard still needs a production BFF/session integration.
 
 ## Next milestone
 
-Add durable execution-attempt records and provider idempotency, then validate the official Kaggle kernel submission/status lifecycle before enabling dispatch.
+Verify the real Kaggle account's quota and a controlled template run, then wire dispatch only after output persistence, reconciliation, and recovery are tested.
