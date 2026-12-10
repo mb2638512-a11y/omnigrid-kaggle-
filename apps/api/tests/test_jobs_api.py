@@ -102,6 +102,47 @@ def test_queued_job_cannot_be_cancelled_after_dispatch_attempt_is_prepared(tmp_p
     assert cancelled.json()["job"]["state"] == "queued"
 
 
+def test_attempt_artifact_download_is_scoped_and_streamed(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "artifact-download.sqlite3"))
+    from app.db import init_db, create_execution_attempt, finish_execution_attempt
+    from app import routes as api_routes
+
+    class FakeArtifactStore:
+        def download_uri(self, uri, destination):
+            assert uri == "s3://omnigrid-artifacts/kaggle/test-owner/kernel/result.txt"
+            destination.write_bytes(b"verified artifact bytes")
+            return destination
+
+    monkeypatch.setattr(api_routes, "S3ArtifactStore", FakeArtifactStore)
+    init_db()
+    submitted = client.post(
+        "/api/v1/jobs",
+        json={"name": "artifact-job", "resource": "gpu"},
+        headers={"Idempotency-Key": "artifact-job-key-01"},
+    )
+    assert submitted.status_code == 202
+    job_id = submitted.json()["job"]["id"]
+    attempt, created = create_execution_attempt(
+        job_id, "kaggle", "artifact-job-provider-key"
+    )
+    assert created is True
+    finish_execution_attempt(
+        attempt["id"], "succeeded",
+        result={"artifacts": ["s3://omnigrid-artifacts/kaggle/test-owner/kernel/result.txt"]},
+    )
+
+    url = f"/api/v1/jobs/{job_id}/attempts/{attempt['id']}/artifacts/0"
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.content == b"verified artifact bytes"
+    assert "result.txt" in response.headers["content-disposition"]
+    assert client.get(url.rsplit("/", 1)[0] + "/1").status_code == 404
+    assert client.get(
+        f"/api/v1/jobs/unknown-job/attempts/{attempt['id']}/artifacts/0"
+    ).status_code == 404
+
+
 def test_postgres_job_and_outbox_are_transactional(monkeypatch):
     database_url = os.getenv("OMNIGRID_OUTBOX_TEST_DATABASE_URL")
     if not database_url:
