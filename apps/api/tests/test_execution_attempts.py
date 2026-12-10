@@ -75,3 +75,24 @@ def test_attempt_cannot_be_created_for_missing_job(tmp_path, monkeypatch):
     init_db()
     with pytest.raises(ValueError, match="does not exist"):
         create_execution_attempt("missing-job", "kaggle", "idempotency-key")
+
+
+def test_only_one_active_attempt_can_exist_per_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "active-attempt.sqlite3"))
+    init_db()
+    job_id = str(uuid4())
+    create_job({
+        "id": job_id,
+        "idempotency_key": f"active-attempt-job-{job_id}",
+        "name": "single-active-attempt",
+        "resource": "gpu",
+        "payload": {"template_id": "approved-gpu"},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    first, created = create_execution_attempt(job_id, "kaggle", "attempt-key-one")
+    second, second_created = create_execution_attempt(job_id, "kaggle", "attempt-key-two")
+    assert created is True
+    assert second_created is False
+    assert first["id"] == second["id"]
+    assert len(list_execution_attempts(job_id)) == 1
