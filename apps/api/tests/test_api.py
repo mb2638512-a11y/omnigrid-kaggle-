@@ -39,3 +39,8 @@ def test_production_api_fails_closed_without_configured_token(monkeypatch):
     response = client.get("/api/v1/kaggle/status",
         headers={"Authorization": "Bearer anything"})
     assert response.status_code == 503
+
+
+def test_job_attempt_history_is_read_only_and_job_scoped():
+    response = client.get("/api/v1/jobs/not-a-real-job/attempts")
+    assert response.status_code == 404
