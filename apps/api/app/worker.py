@@ -220,7 +220,7 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             break
         summary["examined"] += 1
         resource_value = job.get("resource")
-        if resource_value not in {"gpu", "tpu"}:
+        if resource_value not in {"cpu", "gpu", "tpu"}:
             summary["blocked"] += 1
             audit("scheduler.dispatch_blocked", job["id"], {
                 "reason": "unsupported_kaggle_resource", "resource": resource_value,
@@ -281,16 +281,16 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             continue
 
         template_id = (
-            settings.kaggle_gpu_template_id
-            if resource == ResourceKind.GPU
+            settings.kaggle_cpu_template_id if resource == ResourceKind.CPU
+            else settings.kaggle_gpu_template_id if resource == ResourceKind.GPU
             else settings.kaggle_tpu_template_id
         )
         accelerator = (
-            settings.kaggle_gpu_accelerator
-            if resource == ResourceKind.GPU
+            None if resource == ResourceKind.CPU
+            else settings.kaggle_gpu_accelerator if resource == ResourceKind.GPU
             else settings.kaggle_tpu_accelerator
         )
-        if not template_id or not accelerator:
+        if not template_id or (resource != ResourceKind.CPU and not accelerator):
             summary["blocked"] += 1
             audit("scheduler.dispatch_blocked", job["id"], {
                 "reason": "approved_template_or_accelerator_not_configured",
