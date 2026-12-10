@@ -11,6 +11,7 @@ from .kaggle_cli import cli
 from .placement import plan_placement
 from .providers.base import ResourceKind, WorkloadRequest
 from .providers.kaggle import KaggleKernelProvider
+from .storage import S3ArtifactStore
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
                  queue_summary, cancel_queued_job, list_workers, list_execution_attempts,
                  create_execution_attempt, claim_execution_attempt, mark_execution_attempt_submitted,
@@ -302,6 +303,39 @@ async def refresh_job_attempt(job_id: str, attempt_id: str):
     return {"job_id": job_id, "attempt": attempt, "provider_status": status.state,
             "message": status.message}
 
+
+
+@router.get("/jobs/{job_id}/attempts/{attempt_id}/artifacts/{artifact_index}")
+async def download_attempt_artifact(job_id: str, attempt_id: str, artifact_index: int):
+    """Stream only an artifact URI already recorded on this job attempt."""
+    if artifact_index < 0:
+        raise HTTPException(404, "Artifact not found.")
+    if get_job(job_id) is None:
+        raise HTTPException(404, "Job not found.")
+    attempt = next((item for item in list_execution_attempts(job_id)
+                    if item["id"] == attempt_id), None)
+    if attempt is None:
+        raise HTTPException(404, "Execution attempt not found.")
+    artifacts = (attempt.get("result") or {}).get("artifacts") or []
+    if artifact_index >= len(artifacts):
+        raise HTTPException(404, "Artifact not found.")
+    uri = artifacts[artifact_index]
+    filename = Path(urlparse(uri).path).name
+    if not filename or filename in {".", ".."}:
+        raise HTTPException(400, "Artifact filename is invalid.")
+    directory = tempfile.mkdtemp(prefix="omnigrid-artifact-download-")
+    destination = Path(directory) / filename
+    try:
+        S3ArtifactStore().download_uri(uri, destination)
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(502, "Artifact download failed.")
+    return FileResponse(
+        destination,
+        filename=filename,
+        media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+        background=BackgroundTask(shutil.rmtree, directory, ignore_errors=True),
+    )
 
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id:str):
