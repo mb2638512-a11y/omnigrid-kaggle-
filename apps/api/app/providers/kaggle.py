@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .base import ExecutionRef, ExecutionStatus, QuotaConfidence, QuotaSnapshot, ResourceKind, WorkloadRequest
 from ..config import settings
@@ -141,7 +142,7 @@ class KaggleKernelProvider:
                 raise ValueError("Checkpoint upload requires an operator-approved internet-enabled template")
             artifact_store = artifact_store or S3ArtifactStore()
             if checkpoint_uri:
-                parsed_checkpoint = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(checkpoint_uri)
+                parsed_checkpoint = urlparse(checkpoint_uri)
                 if parsed_checkpoint.scheme != "s3" or parsed_checkpoint.netloc != settings.artifact_s3_bucket:
                     raise ValueError("Checkpoint URI must reference the configured artifact bucket")
                 checkpoint_key = parsed_checkpoint.path.lstrip("/")
