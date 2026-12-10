@@ -160,6 +160,9 @@ class FakeArtifactStore:
     def __init__(self):
         self.calls = []
 
+    def presign_download(self, uri, expires_in=900):
+        return "https://signed.example/checkpoint?ttl=900"
+
     def upload_directory(self, directory, prefix):
         files = sorted(path.name for path in Path(directory).iterdir() if path.is_file())
         self.calls.append((prefix, files))
@@ -174,3 +177,25 @@ def test_kaggle_output_download_is_persisted_to_artifact_store():
         "s3://omnigrid-artifacts/kaggle/test-owner/example-kernel/outputs/result.txt"
     ]
     assert store.calls[0][1] == ["result.txt"]
+
+
+def test_checkpoint_context_requires_reviewed_internet_enabled_template(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    prepare_settings(monkeypatch, tmp_path)
+    work = workload()
+    work = replace(work, checkpoint_uri="s3://omnigrid-artifacts/checkpoints/model.bin")
+    provider = KaggleKernelProvider(FakeKaggleCLI(), store=FakeArtifactStore())
+    with pytest.raises(ValueError, match="internet-enabled"):
+        provider._prepare_template(work)
+
+    template_meta = tmp_path / "templates" / "approved-cpu" / "kernel-metadata.json"
+    metadata = json.loads(template_meta.read_text())
+    metadata["enable_internet"] = True
+    template_meta.write_text(json.dumps(metadata))
+    temp, _, workdir = provider._prepare_template(work)
+    try:
+        context = json.loads((workdir / "omnigrid-job.json").read_text())
+        assert context["checkpoint_download_url"] == "https://signed.example/checkpoint?ttl=900"
+    finally:
+        temp.cleanup()
