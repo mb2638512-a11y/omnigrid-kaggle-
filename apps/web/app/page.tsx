@@ -7,12 +7,15 @@ type KaggleStatus = { cli_installed: boolean; credentials_configured: boolean; m
 type Job = { id: string; name: string; resource: string; state: string; status_message: string; created_at: string };
 type Queue = { queued: number; running: number; completed: number; failed: number };
 type Worker = { worker_id: string; role: string; health: "online" | "stale" | "offline"; last_heartbeat_at: string };
+type Quota = { verified: boolean; remaining_hours: number | null; limit_hours: number | null; used_hours: number | null; refresh_at: string | null };
 
 export default function Home() {
   const [status, setStatus] = useState<KaggleStatus | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [queue, setQueue] = useState<Queue>({ queued: 0, running: 0, completed: 0, failed: 0 });
   const [workers, setWorkers] = useState<Worker[]>([]);
+  const [gpuQuota, setGpuQuota] = useState<Quota | null>(null);
+  const [tpuQuota, setTpuQuota] = useState<Quota | null>(null);
   const [connection, setConnection] = useState<"loading" | "online" | "offline">("loading");
   const [lastUpdated, setLastUpdated] = useState("Not yet checked");
 
@@ -38,6 +41,27 @@ export default function Home() {
       setStatus(null);
     }
   }, []);
+
+  const refreshQuota = useCallback(async () => {
+    try {
+      const [gpuResponse, tpuResponse] = await Promise.all([
+        fetch(`${API}/api/v1/kaggle/quota?resource=gpu`, { cache: "no-store" }),
+        fetch(`${API}/api/v1/kaggle/quota?resource=tpu`, { cache: "no-store" }),
+      ]);
+      if (!gpuResponse.ok || !tpuResponse.ok) throw new Error("Quota request failed");
+      setGpuQuota(await gpuResponse.json());
+      setTpuQuota(await tpuResponse.json());
+    } catch {
+      setGpuQuota(null);
+      setTpuQuota(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshQuota();
+    const timer = window.setInterval(() => void refreshQuota(), 300000);
+    return () => window.clearInterval(timer);
+  }, [refreshQuota]);
 
   useEffect(() => {
     void refresh();
@@ -71,7 +95,7 @@ export default function Home() {
         <section className="grid">
           <div className="card wide">
             <div className="provider-row"><div><div className="provider-name">Kaggle</div><div className="provider-meta">Notebook compute · CPU / GPU / TPU (availability varies)</div></div><span className={`status ${providerReady ? "ok" : ""}`}>{connection === "offline" ? "API OFFLINE" : providerReady ? "CREDENTIALS DETECTED" : "NOT READY"}</span></div>
-            <div className="provider-details"><div><span>CLI installed</span><strong>{status ? (status.cli_installed ? "Yes" : "No") : "—"}</strong></div><div><span>Credentials detected</span><strong>{status ? (status.credentials_configured ? "Yes" : "No") : "—"}</strong></div><div><span>Quota verification</span><strong>Not verified</strong></div><div><span>Interactive session control</span><strong>Not supported by verified adapter</strong></div></div>
+            <div className="provider-details"><div><span>CLI installed</span><strong>{status ? (status.cli_installed ? "Yes" : "No") : "—"}</strong></div><div><span>Credentials detected</span><strong>{status ? (status.credentials_configured ? "Yes" : "No") : "—"}</strong></div><div><span>GPU quota</span><strong>{gpuQuota?.verified ? `${gpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>TPU quota</span><strong>{tpuQuota?.verified ? `${tpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>Interactive session control</span><strong>Not supported by verified adapter</strong></div></div>
             <p className="card-desc">{status?.message || "Configure Kaggle credentials on the API host. Never paste tokens into this browser."}</p>
             <div className="actions"><a className="action primary" href="#settings">Setup instructions</a><a className="action" href="https://www.kaggle.com/code" target="_blank" rel="noreferrer">Open Kaggle ↗</a></div>
           </div>
@@ -82,7 +106,7 @@ export default function Home() {
         <div className="card jobs-card">{jobs.length ? <div className="job-list">{jobs.map((job) => <div className="job-row" key={job.id}><div><strong>{job.name}</strong><span>{job.resource.toUpperCase()} · {new Date(job.created_at).toLocaleString()}</span><small>{job.status_message}</small></div><span className="status">{job.state.toUpperCase()}</span></div>)}</div> : <><div className="card-title">No workloads submitted yet</div><p className="card-desc">The API supports durable job intake, idempotency keys, queue inspection and cancellation before dispatch. Jobs remain queued until a real provider adapter and scheduler are enabled.</p></>}</div>
         <div className="section-head" id="settings"><h2>Operations & security</h2></div>
         <div className="card"><div className="card-title">Server-side credentials only</div><p className="card-desc">Set Kaggle credentials in the API host's secret environment. Public multi-user authentication is not implemented yet. Do not expose this API publicly until authentication, tenant isolation, rate limits and secret management are in place.</p></div>
-        <p className="footer">Last API refresh: {lastUpdated}. Queue persistence and scheduler heartbeat monitoring are enabled; Kaggle dispatch, quota reading and production authentication are not yet enabled.</p>
+        <p className="footer">Last API refresh: {lastUpdated}. Queue persistence, scheduler heartbeat monitoring and read-only quota lookup are available; Kaggle dispatch and production authentication are not yet enabled.</p>
       </main>
     </div>
   );
