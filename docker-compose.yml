@@ -14,17 +14,49 @@ services:
       retries: 20
     restart: unless-stopped
 
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-omnigrid}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-change-me}
+    volumes:
+      - omnigrid-artifacts:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    restart: unless-stopped
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-c"]
+    command: >-
+      until mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 2; done;
+      mc mb --ignore-existing local/omnigrid-artifacts
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-omnigrid}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-change-me}
+    restart: "no"
+
   api:
     build: ./apps/api
     env_file:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg://omnigrid:${POSTGRES_PASSWORD:-local-omnigrid-change-me}@db:5432/omnigrid
+      OMNIGRID_ARTIFACT_ENDPOINT_URL: ${OMNIGRID_ARTIFACT_ENDPOINT_URL:-http://minio:9000}
+      OMNIGRID_ARTIFACT_ACCESS_KEY: ${OMNIGRID_ARTIFACT_ACCESS_KEY:-omnigrid}
+      OMNIGRID_ARTIFACT_SECRET_KEY: ${OMNIGRID_ARTIFACT_SECRET_KEY:-local-minio-change-me}
+      OMNIGRID_ARTIFACT_BUCKET: ${OMNIGRID_ARTIFACT_BUCKET:-omnigrid-artifacts}
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 10s
@@ -39,7 +71,11 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg://omnigrid:${POSTGRES_PASSWORD:-local-omnigrid-change-me}@db:5432/omnigrid
-      OMNIGRID_WORKER_ID: omnigrid-scheduler-1
+      OMNIGRID_WORKER_ID: omnigrid-scheduler
+      OMNIGRID_ARTIFACT_ENDPOINT_URL: ${OMNIGRID_ARTIFACT_ENDPOINT_URL:-http://minio:9000}
+      OMNIGRID_ARTIFACT_ACCESS_KEY: ${OMNIGRID_ARTIFACT_ACCESS_KEY:-omnigrid}
+      OMNIGRID_ARTIFACT_SECRET_KEY: ${OMNIGRID_ARTIFACT_SECRET_KEY:-local-minio-change-me}
+      OMNIGRID_ARTIFACT_BUCKET: ${OMNIGRID_ARTIFACT_BUCKET:-omnigrid-artifacts}
     command: ["python", "-m", "app.worker", "--interval", "10"]
     depends_on:
       api:
@@ -63,4 +99,5 @@ services:
 
 volumes:
   omnigrid-postgres:
+  omnigrid-artifacts:
   web-node-modules:
