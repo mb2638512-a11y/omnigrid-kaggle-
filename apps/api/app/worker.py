@@ -247,7 +247,9 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
 async def run_forever(interval_seconds: int = 10):
     try:
         while True:
-            summary = run_once()
+            # run_once owns a short-lived asyncio loop for provider calls.
+            # Keep it off this loop's thread to avoid nested asyncio.run().
+            summary = await asyncio.to_thread(run_once)
             print(summary, flush=True)
             await asyncio.sleep(max(2, interval_seconds))
     finally:
