@@ -126,15 +126,40 @@ class KaggleKernelProvider:
         if template not in code_path.parents or not code_path.is_file():
             raise ValueError("code_file must resolve inside the approved template")
         checkpoint_download_url = None
+        checkpoint_upload = None
+        checkpoint_uri = workload.checkpoint_uri
+        artifact_store = self.store
         if workload.checkpoint_uri:
             if metadata.get("enable_internet") is not True:
                 raise ValueError("Checkpoint restore requires an operator-approved internet-enabled template")
-            checkpoint_download_url = (self.store or S3ArtifactStore()).presign_download(
+            artifact_store = artifact_store or S3ArtifactStore()
+            checkpoint_download_url = artifact_store.presign_download(
                 workload.checkpoint_uri, expires_in=3600
             )
+        if settings.kaggle_checkpointing_enabled:
+            if metadata.get("enable_internet") is not True:
+                raise ValueError("Checkpoint upload requires an operator-approved internet-enabled template")
+            artifact_store = artifact_store or S3ArtifactStore()
+            if checkpoint_uri:
+                parsed_checkpoint = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(checkpoint_uri)
+                if parsed_checkpoint.scheme != "s3" or parsed_checkpoint.netloc != settings.artifact_s3_bucket:
+                    raise ValueError("Checkpoint URI must reference the configured artifact bucket")
+                checkpoint_key = parsed_checkpoint.path.lstrip("/")
+            else:
+                checkpoint_key = f"kaggle/jobs/{workload.job_id}/checkpoints/latest.bin"
+            checkpoint_upload = artifact_store.presign_upload(
+                checkpoint_key, expires_in=settings.kaggle_checkpoint_upload_ttl_seconds
+            )
+            checkpoint_uri = checkpoint_upload["uri"]
         temp = tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-")
         workdir = Path(temp.name) / "kernel"
         shutil.copytree(template, workdir)
+        runtime_source = root / "runtime" / "omnigrid_runtime.py"
+        if runtime_source.is_file() and not runtime_source.is_symlink():
+            if runtime_source.stat().st_size > 1024 * 1024:
+                temp.cleanup()
+                raise ValueError("OMNIGRID Kaggle runtime helper exceeds the 1 MiB limit")
+            shutil.copy2(runtime_source, workdir / "omnigrid_runtime.py")
         job_part = re.sub(r"[^a-f0-9]", "", workload.job_id.lower())[:8]
         attempt_part = hashlib.sha256(workload.idempotency_key.encode()).hexdigest()[:12]
         slug = f"omnigrid-{job_part}-{attempt_part}"
@@ -156,8 +181,12 @@ class KaggleKernelProvider:
             "resource": workload.resource.value,
             "max_runtime_minutes": workload.max_runtime_minutes,
             "max_cost_usd": workload.max_cost_usd,
-            "checkpoint_uri": workload.checkpoint_uri,
+            "checkpoint_uri": checkpoint_uri,
             "checkpoint_download_url": checkpoint_download_url,
+            "checkpoint_upload": checkpoint_upload,
+            "checkpointing_enabled": checkpoint_upload is not None,
+            "checkpoint_interval_seconds": max(30, min(settings.kaggle_checkpoint_interval_seconds, 3600)),
+            "checkpoint_max_file_bytes": settings.artifact_max_file_bytes,
             "template_id": template_id,
             "parameters": payload,
             "output_prefix": f"kaggle/{kernel_ref}/outputs",
