@@ -84,7 +84,11 @@ async def submit_job(request: JobSubmission, idempotency_key: str = Header(min_l
         "name":request.name,"resource":request.resource,"payload":request.payload,
         "max_runtime_minutes":request.max_runtime_minutes,"max_cost_usd":request.max_cost_usd,
         "checkpoint_uri":request.checkpoint_uri,"created_at":now})
-    if not created and (job["name"] != request.name or job["resource"] != request.resource):
+    if not created and (job["name"] != request.name or job["resource"] != request.resource
+        or job["payload"] != request.payload
+        or job["max_runtime_minutes"] != request.max_runtime_minutes
+        or job["max_cost_usd"] != request.max_cost_usd
+        or job["checkpoint_uri"] != request.checkpoint_uri):
         raise HTTPException(409,"Idempotency key was already used for a different workload.")
     if created:
         audit("job.accepted",job["id"],{"resource":job["resource"],"state":job["state"]})
