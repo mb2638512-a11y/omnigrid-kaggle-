@@ -12,19 +12,37 @@ class S3ArtifactStore:
     def __init__(self, client=None):
         if client is not None:
             self.client = client
+            self.presign_client = client
         else:
             if not settings.artifact_s3_access_key or not settings.artifact_s3_secret_key:
                 raise RuntimeError("Artifact object-store credentials are not configured")
             import boto3
             from botocore.config import Config
+            client_config = Config(s3={"addressing_style": "path"})
             self.client = boto3.client(
                 "s3",
                 endpoint_url=settings.artifact_s3_endpoint_url,
                 aws_access_key_id=settings.artifact_s3_access_key,
                 aws_secret_access_key=settings.artifact_s3_secret_key,
                 region_name=settings.artifact_s3_region,
-                config=Config(s3={"addressing_style": "path"}),
+                config=client_config,
             )
+            if settings.artifact_public_endpoint_url:
+                public = urlparse(settings.artifact_public_endpoint_url)
+                if public.scheme != "https" or not public.netloc:
+                    raise ValueError("Public artifact endpoint must be an HTTPS URL")
+                self.presign_client = boto3.client(
+                    "s3",
+                    endpoint_url=settings.artifact_public_endpoint_url,
+                    aws_access_key_id=settings.artifact_s3_access_key,
+                    aws_secret_access_key=settings.artifact_s3_secret_key,
+                    region_name=settings.artifact_s3_region,
+                    config=client_config,
+                )
+            elif settings.artifact_s3_endpoint_url is None:
+                self.presign_client = self.client
+            else:
+                self.presign_client = None
         self.bucket = settings.artifact_s3_bucket
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket):
             raise ValueError("Artifact bucket name is invalid")
@@ -88,7 +106,12 @@ class S3ArtifactStore:
         metadata = self.client.head_object(Bucket=self.bucket, Key=key)
         if metadata.get("ContentLength", 0) > settings.artifact_max_file_bytes:
             raise ValueError("Checkpoint exceeds the configured per-file size limit")
-        return self.client.generate_presigned_url(
+        if self.presign_client is None:
+            raise RuntimeError(
+                "Checkpoint restore requires OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL "
+                "to be an externally reachable HTTPS endpoint."
+            )
+        return self.presign_client.generate_presigned_url(
             "get_object",
             Params={"Bucket": self.bucket, "Key": key},
             ExpiresIn=max(60, min(expires_in, 3600)),
