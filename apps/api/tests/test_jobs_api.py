@@ -24,6 +24,39 @@ def test_kaggle_status_is_honest_about_unverified_capabilities():
     assert body["capabilities"]["interactive_session_start_stop"] == "not_exposed_by_verified_cli_contract"
 
 
+def test_kaggle_capacity_reports_verified_weekly_24_7_coverage(monkeypatch):
+    from datetime import datetime, timezone
+    from app.providers.base import QuotaConfidence, QuotaSnapshot, ResourceKind
+    from app.providers.kaggle import KaggleKernelProvider
+
+    async def fake_quota(self, resource):
+        total, used, remaining = (
+            (30, 5, 25) if resource == ResourceKind.GPU else (9, 3, 6)
+        )
+        return QuotaSnapshot(
+            provider="kaggle", account_ref="test-account", resource=resource,
+            limit_hours=total, consumed_hours=used, available_hours=remaining,
+            window_resets_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+            observed_at=datetime.now(timezone.utc),
+            confidence=QuotaConfidence.VERIFIED, source="test-official-quota",
+        )
+
+    monkeypatch.setattr(KaggleKernelProvider, "read_quota", fake_quota)
+    response = client.get("/api/v1/kaggle/capacity")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["window_hours"] == 168
+    gpu, tpu = body["resources"]
+    assert gpu["resource"] == "gpu"
+    assert gpu["quota_verified"] is True
+    assert gpu["weekly_continuous_coverage_percent"] == pytest.approx(30 / 168 * 100)
+    assert gpu["equivalent_continuous_workers"] == pytest.approx(30 / 168)
+    assert gpu["max_single_session_minutes"] == settings.kaggle_max_cpu_gpu_minutes
+    assert tpu["resource"] == "tpu"
+    assert tpu["weekly_continuous_coverage_percent"] == pytest.approx(9 / 168 * 100)
+    assert tpu["max_single_session_minutes"] == settings.kaggle_max_tpu_minutes
+
+
 def test_kaggle_status_exposes_guarded_auto_dispatch_configuration(monkeypatch):
     monkeypatch.setattr(settings, "kaggle_dispatch_enabled", True)
     monkeypatch.setattr(settings, "kaggle_auto_dispatch_enabled", True)
