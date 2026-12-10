@@ -171,6 +171,7 @@ def test_execution_attempt_dispatch_lease_fences_concurrent_operators(tmp_path, 
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempt-lease.sqlite3"))
     from app.db import (
         init_db, create_job, create_execution_attempt, claim_execution_attempt,
+        mark_execution_attempt_submitted, finish_execution_attempt,
         execution_attempts, connect, update,
     )
     init_db()
@@ -195,6 +196,23 @@ def test_execution_attempt_dispatch_lease_fences_concurrent_operators(tmp_path, 
     reclaimed = claim_execution_attempt(attempt["id"], "operator-b")
     assert reclaimed is not None
     assert reclaimed["worker_id"] == "operator-b"
+
+    # A dispatcher whose lease expired must not finalize or overwrite the new owner.
+    with pytest.raises(ValueError, match="lease was lost"):
+        mark_execution_attempt_submitted(
+            attempt["id"], "test-owner/kernel-a", worker_id="operator-a"
+        )
+    with pytest.raises(ValueError, match="lease was lost"):
+        finish_execution_attempt(
+            attempt["id"], "unknown", error_message="stale result",
+            worker_id="operator-a",
+        )
+    finished = finish_execution_attempt(
+        attempt["id"], "unknown", error_message="reconciled by current owner",
+        worker_id="operator-b",
+    )
+    assert finished["worker_id"] == "operator-b"
+    assert finished["status"] == "unknown"
 
 
 def test_kaggle_quota_endpoint_fails_closed_without_cli_data(monkeypatch):
