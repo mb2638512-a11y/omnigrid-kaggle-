@@ -42,6 +42,10 @@ class FakeKaggleCLI:
             return CommandResult(True, 0, "Kernel is currently running", "")
         if args[:2] == ["kernels", "logs"]:
             return CommandResult(True, 0, "training started", "")
+        if args[:2] == ["kernels", "output"]:
+            folder = Path(args[args.index("--path") + 1])
+            (folder / "result.txt").write_text("saved output")
+            return CommandResult(True, 0, "downloaded", "")
         return CommandResult(False, 1, "", "unsupported")
 
 
@@ -146,3 +150,23 @@ def test_kaggle_quota_missing_or_unparseable_stays_unknown():
 
     cpu = asyncio.run(provider.read_quota(ResourceKind.CPU))
     assert cpu.confidence == QuotaConfidence.UNKNOWN
+
+
+class FakeArtifactStore:
+    def __init__(self):
+        self.calls = []
+
+    def upload_directory(self, directory, prefix):
+        files = sorted(path.name for path in Path(directory).iterdir() if path.is_file())
+        self.calls.append((prefix, files))
+        return [f"s3://omnigrid-artifacts/{prefix}/{name}" for name in files]
+
+
+def test_kaggle_output_download_is_persisted_to_artifact_store():
+    store = FakeArtifactStore()
+    provider = KaggleKernelProvider(FakeKaggleCLI(), store=store)
+    artifacts = asyncio.run(provider.collect_outputs("test-owner/example-kernel"))
+    assert artifacts == [
+        "s3://omnigrid-artifacts/kaggle/test-owner/example-kernel/outputs/result.txt"
+    ]
+    assert store.calls[0][1] == ["result.txt"]
