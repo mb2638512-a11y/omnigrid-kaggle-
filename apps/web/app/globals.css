@@ -44,3 +44,27 @@ h1{font-size:clamp(27px,4vw,42px);letter-spacing:-.045em;margin:9px 0 8px}
 .footer{color:#718096;font-size:10px;margin-top:28px;line-height:1.6}
 @media(max-width:900px){.sidebar{width:205px}.metric{grid-column:span 6}.wide{grid-column:span 12}.narrow{grid-column:span 12}}
 @media(max-width:620px){.shell{display:block}.sidebar{width:100%;padding:14px 16px;border-right:0;border-bottom:1px solid var(--line)}.nav{display:flex;overflow:auto;margin-top:14px;gap:5px}.nav a{white-space:nowrap;padding:9px}.side-note{display:none}.main{padding:23px 15px 36px}.topbar{margin-bottom:25px}.metric{grid-column:span 6}.metric-value{font-size:22px}.card{padding:15px}.pill{display:none}}
+
+
+.hero-row{display:flex;align-items:flex-end;justify-content:space-between;gap:18px}
+.hero-row .sub{max-width:720px}
+.pill-online{color:var(--cyan);border-color:rgba(105,224,208,.28);background:rgba(105,224,208,.06)}
+.provider-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0}
+.provider-details>div{display:flex;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:11px}
+.provider-details span,.queue-stat span{color:var(--muted)}
+.provider-details strong{font-weight:600;text-align:right}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
+.big-number{font:20px 'DM Mono',monospace;margin:18px 0 10px}
+.queue-stats{margin-bottom:12px}
+.queue-stat{grid-column:span 3;display:flex;align-items:center;justify-content:space-between}
+.queue-stat strong{font:22px 'DM Mono',monospace}
+.jobs-card{padding:0 18px}
+.job-list{display:grid}
+.job-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}
+.job-row:last-child{border-bottom:0}
+.job-row>div{display:grid;gap:4px;min-width:0}
+.job-row strong{font-size:12px;overflow-wrap:anywhere}
+.job-row span:not(.status),.job-row small{font-size:10px;color:var(--muted)}
+.job-row small{overflow-wrap:anywhere}
+@media(max-width:900px){.queue-stat{grid-column:span 6}.hero-row{align-items:flex-start;flex-direction:column}}
+@media(max-width:620px){.provider-details{grid-template-columns:1fr}.job-row{align-items:flex-start;flex-direction:column}.jobs-card{padding:0 14px}}
