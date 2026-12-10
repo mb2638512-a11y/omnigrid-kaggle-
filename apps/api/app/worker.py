@@ -337,6 +337,10 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
         "enabled": dispatch_enabled, "examined": 0,
         "submitted": 0, "blocked": 0, "errors": 0,
     }
+    reconcile_summary = {
+        "examined": 0, "running": 0, "completed": 0,
+        "continued": 0, "failed": 0, "errors": 0,
+    }
     try:
         events = claim_outbox_events(holder_id, limit=batch_size, lease_seconds=60)
         claimed_count = len(events)
@@ -366,6 +370,12 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
                 if retry_outbox_event(event["id"], holder_id, str(exc)):
                     retried += 1
 
+        if settings.kaggle_dispatch_enabled and renew_scheduler_lease(
+            LEASE_NAME, holder_id, ttl_seconds=120
+        ):
+            reconcile_summary = asyncio.run(
+                reconcile_active_attempts(holder_id, batch_size=batch_size)
+            )
         if dispatch_enabled and renew_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=120):
             dispatch_summary = asyncio.run(
                 dispatch_queued_jobs(holder_id, batch_size=batch_size)
@@ -379,6 +389,7 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
         "acknowledged": acknowledged,
         "retried": retried,
         "dispatch_enabled": dispatch_enabled,
+        "reconcile": reconcile_summary,
         "dispatch": dispatch_summary,
     }
 
