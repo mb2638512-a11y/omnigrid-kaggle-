@@ -247,7 +247,14 @@ async def refresh_job_attempt(job_id: str, attempt_id: str):
     if status.state == "running":
         attempt = mark_execution_attempt_running(attempt_id)
     elif status.state == "completed":
-        attempt = finish_execution_attempt(attempt_id, "succeeded")
+        result_data = {"artifacts": []}
+        try:
+            result_data["artifacts"] = await KaggleKernelProvider().collect_outputs(
+                attempt["provider_execution_id"]
+            )
+        except Exception as exc:
+            result_data["artifact_collection_error"] = str(exc)[:1000]
+        attempt = finish_execution_attempt(attempt_id, "succeeded", result=result_data)
     elif status.state == "failed":
         attempt = finish_execution_attempt(attempt_id, "failed", error_message=status.message)
     return {"job_id": job_id, "attempt": attempt, "provider_status": status.state,
