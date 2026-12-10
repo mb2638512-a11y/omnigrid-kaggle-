@@ -97,3 +97,35 @@ def test_runtime_does_not_restore_when_no_checkpoint_is_provided(tmp_path):
     context_path.write_text(json.dumps({"max_runtime_minutes": 60}))
     runtime = module.OmniGridRuntime(context_path)
     assert runtime.restore_checkpoint(tmp_path / "none.bin") is False
+
+def test_runtime_marks_checkpointed_continuation_and_completion(tmp_path, monkeypatch):
+    module = load_runtime_module()
+    monkeypatch.chdir(tmp_path)
+    checkpoint = tmp_path / "resume.bin"
+    checkpoint.write_bytes(b"resume")
+    class Response:
+        status_code = 204
+        text = ""
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(
+        post=lambda *args, **kwargs: Response()
+    ))
+    context = {
+        "job_id": "job-2", "max_runtime_minutes": 720,
+        "checkpointing_enabled": True, "checkpoint_max_file_bytes": 100,
+        "checkpoint_upload": {
+            "url": "https://signed.example/upload", "fields": {},
+            "uri": "s3://omnigrid-artifacts/kaggle/jobs/job-2/checkpoints/latest.bin",
+        },
+    }
+    context_path = tmp_path / "omnigrid-job.json"
+    context_path.write_text(json.dumps(context))
+    runtime = module.OmniGridRuntime(context_path)
+    uri = runtime.prepare_continuation(lambda: checkpoint)
+    control = json.loads((tmp_path / "omnigrid-control.json").read_text())
+    assert uri == context["checkpoint_upload"]["uri"]
+    assert control["status"] == "checkpointed"
+    assert control["checkpoint_uri"] == uri
+
+    completed = runtime.mark_completed()
+    assert completed["status"] == "completed"
+    assert json.loads((tmp_path / "omnigrid-control.json").read_text())["status"] == "completed"
