@@ -20,7 +20,7 @@ def test_kaggle_status_is_honest_about_unverified_capabilities():
     assert response.status_code == 200
     body = response.json()
     assert body["provider"] == "kaggle"
-    assert body["capabilities"]["quota"] == "not_verified"
+    assert body["capabilities"]["quota"] == "queryable_via_official_cli_not_checked"
     assert body["capabilities"]["interactive_session_start_stop"] == "not_exposed_by_verified_cli_contract"
 
 
@@ -138,3 +138,23 @@ def test_job_attempt_history_endpoint_is_read_only(tmp_path, monkeypatch):
     assert history.status_code == 200
     assert history.json()["items"][0]["id"] == attempt["id"]
     assert client.get("/api/v1/jobs/not-a-job/attempts").status_code == 404
+
+
+def test_kaggle_quota_endpoint_fails_closed_without_cli_data(monkeypatch):
+    from app.providers.kaggle import KaggleKernelProvider
+    from app.providers.base import QuotaConfidence, QuotaSnapshot, ResourceKind
+    from datetime import datetime, timezone
+
+    async def unknown_quota(self, resource):
+        return QuotaSnapshot(
+            provider="kaggle", account_ref="unverified", resource=resource,
+            limit_hours=None, consumed_hours=None, available_hours=None,
+            window_resets_at=None, observed_at=datetime.now(timezone.utc),
+            confidence=QuotaConfidence.UNKNOWN, source="test-no-quota",
+        )
+
+    monkeypatch.setattr(KaggleKernelProvider, "read_quota", unknown_quota)
+    response = client.get("/api/v1/kaggle/quota?resource=gpu")
+    assert response.status_code == 200
+    assert response.json()["verified"] is False
+    assert response.json()["remaining_hours"] is None
