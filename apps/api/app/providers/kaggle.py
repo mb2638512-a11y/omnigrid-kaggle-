@@ -1,5 +1,6 @@
 """Gated adapter for pre-approved Kaggle notebook templates."""
 import json
+import hashlib
 import re
 import shutil
 import tempfile
@@ -74,7 +75,9 @@ class KaggleKernelProvider:
         temp = tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-")
         workdir = Path(temp.name) / "kernel"
         shutil.copytree(template, workdir)
-        slug = "omnigrid-" + re.sub(r"[^a-f0-9]", "", workload.job_id.lower())[:20]
+        job_part = re.sub(r"[^a-f0-9]", "", workload.job_id.lower())[:8]
+        attempt_part = hashlib.sha256(workload.idempotency_key.encode()).hexdigest()[:12]
+        slug = f"omnigrid-{job_part}-{attempt_part}"
         kernel_ref = f"{owner}/{slug}"
         metadata["id"] = kernel_ref
         metadata["title"] = f"OMNIGRID {slug}"
@@ -98,6 +101,14 @@ class KaggleKernelProvider:
             raise ValueError("Provider idempotency key is required")
         temp, kernel_ref, workdir = self._prepare_template(workload)
         try:
+            # Reconcile first so a retry after a lost submit response does not
+            # push a second version for the same provider idempotency key.
+            prior = await self.client.run(["kernels", "status", kernel_ref])
+            if prior.ok:
+                return ExecutionRef(self.name, kernel_ref, datetime.now(timezone.utc))
+            prior_error = (prior.stderr or prior.stdout).lower()
+            if not any(marker in prior_error for marker in ("not found", "404", "does not exist")):
+                raise RuntimeError("Unable to reconcile prior Kaggle submission; refusing duplicate push.")
             args = ["kernels", "push", "--path", str(workdir),
                     "--timeout", str(workload.max_runtime_minutes * 60)]
             if workload.resource == ResourceKind.GPU:
