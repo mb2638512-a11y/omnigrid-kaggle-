@@ -123,7 +123,7 @@ class KaggleKernelProvider:
             return ExecutionStatus(execution_id, "unknown", message=(result.stderr or result.stdout)[-2000:])
         text = (result.stdout + " " + result.stderr).lower()
         state = next((s for s in ("queued", "running", "completed", "complete", "failed", "error")
-                      if re.search(r"\\b" + s + r"\\b", text)), "unknown")
+                      if re.search(r"\b" + s + r"\b", text)), "unknown")
         state = {"complete": "completed", "error": "failed"}.get(state, state)
         return ExecutionStatus(execution_id, state, message=(result.stdout or result.stderr)[-2000:])
 
