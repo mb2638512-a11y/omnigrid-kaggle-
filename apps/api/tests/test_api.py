@@ -42,5 +42,8 @@ def test_production_api_fails_closed_without_configured_token(monkeypatch):
 
 
 def test_job_attempt_history_is_read_only_and_job_scoped():
+    # This test must not depend on another test having initialized the database.
+    from app.db import init_db
+    init_db()
     response = client.get("/api/v1/jobs/not-a-real-job/attempts")
     assert response.status_code == 404
