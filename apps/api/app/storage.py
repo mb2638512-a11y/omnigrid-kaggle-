@@ -117,6 +117,32 @@ class S3ArtifactStore:
             ExpiresIn=max(60, min(expires_in, 3600)),
         )
 
+    def presign_upload(self, key: str, expires_in: int = 3600) -> dict:
+        """Create a size-bounded HTTPS form upload for a Kaggle checkpoint."""
+        safe_key = self._safe_key(key)
+        if self.presign_client is None:
+            raise RuntimeError(
+                "Checkpoint upload requires OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL "
+                "to be an externally reachable HTTPS endpoint."
+            )
+        max_bytes = max(1, settings.artifact_max_file_bytes)
+        response = self.presign_client.generate_presigned_post(
+            Bucket=self.bucket,
+            Key=safe_key,
+            Fields={"Content-Type": "application/octet-stream"},
+            Conditions=[
+                {"Content-Type": "application/octet-stream"},
+                ["content-length-range", 1, max_bytes],
+            ],
+            ExpiresIn=max(60, min(expires_in, 86400)),
+        )
+        return {
+            "url": response["url"],
+            "fields": response["fields"],
+            "uri": f"s3://{self.bucket}/{safe_key}",
+            "max_bytes": max_bytes,
+        }
+
     def download_uri(self, uri: str, destination: str | Path) -> Path:
         parsed = urlparse(uri)
         if parsed.scheme != "s3" or parsed.netloc != self.bucket:
