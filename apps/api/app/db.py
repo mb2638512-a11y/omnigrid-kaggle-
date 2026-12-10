@@ -411,8 +411,6 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
         ).mappings().first()
         if job is None:
             raise ValueError("Job does not exist")
-        if job["state"] not in {"queued", "failed"}:
-            raise ValueError("Job is not eligible for a new execution attempt")
         existing = conn.execute(
             select(execution_attempts).where(
                 execution_attempts.c.provider == provider,
@@ -423,6 +421,8 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
             if existing["job_id"] != job_id:
                 raise ValueError("Provider idempotency key is already bound to another job")
             return dict(existing), False
+        if job["state"] not in {"queued", "failed"}:
+            raise ValueError("Job is not eligible for a new execution attempt")
         last_number = conn.execute(
             select(func.max(execution_attempts.c.attempt_number)).where(
                 execution_attempts.c.job_id == job_id
