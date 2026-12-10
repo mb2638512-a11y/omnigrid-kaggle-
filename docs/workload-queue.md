@@ -41,7 +41,8 @@ SQLite is used for local development only. The job row is written before the API
 - `running`, `completed`, and `failed` are reserved states; the current queue API does not claim to transition jobs into them.
 - The payload is bounded to 16 KiB and is metadata/artifact references, not executable shell or Python code.
 - The idempotency key prevents duplicate intake, not duplicate execution. Dispatch must add an outbox, provider idempotency, and lease/lock handling.
-- The current API has no multi-user authentication or tenant isolation. It is for local development/private testing only and must not be exposed to the public internet.
+- A temporary single bearer-token gate now protects all /api/v1 routes when OMNIGRID_ENV=production; the service fails closed if OMNIGRID_API_ACCESS_TOKEN is missing. This is not multi-user authentication, tenant isolation, OAuth, or a replacement for per-user authorization. Keep the API private until those controls are implemented.
+- The current browser dashboard does not hold or send this server token. Production deployment therefore needs an authenticated web-to-API session/BFF integration before the dashboard can be used with production mode enabled.
 - The cancellation endpoint only cancels queued jobs. Running execution cancellation will be added only when provider adapters support it.
 
 ## Next engineering milestone
