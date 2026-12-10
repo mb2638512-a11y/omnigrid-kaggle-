@@ -37,6 +37,7 @@ def test_artifact_download_only_serves_uri_recorded_on_attempt(monkeypatch, tmp_
         Path(destination).write_text("artifact bytes")
         return Path(destination)
 
+    monkeypatch.setattr(S3ArtifactStore, "__init__", lambda self: None)
     monkeypatch.setattr(S3ArtifactStore, "download_uri", fake_download)
     client = TestClient(app)
     response = client.get(f"/api/v1/jobs/{job_id}/attempts/{attempt['id']}/artifacts/0")
