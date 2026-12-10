@@ -31,10 +31,16 @@ class KaggleKernelProvider:
             "submission": "official_cli_kernels_push",
             "status": "official_cli_kernels_status",
             "logs": "official_cli_kernels_logs",
-            "outputs": "not_yet_persisted",
+            "outputs": "private_s3_compatible_artifact_store",
+            "checkpointing": (
+                "signed_upload_and_restore"
+                if settings.kaggle_checkpointing_enabled else "disabled"
+            ),
+            "session_continuation": "reviewed_template_protocol",
             "cancellation": "unsupported_no_verified_stop_command",
-            "quota": "unknown",
+            "quota": "read_from_official_cli_when_available",
             "dispatch_enabled": bool(settings.kaggle_dispatch_enabled),
+            "auto_dispatch_enabled": bool(settings.kaggle_auto_dispatch_enabled),
         }
 
     async def discover_capacity(self):
