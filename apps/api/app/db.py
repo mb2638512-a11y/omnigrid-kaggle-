@@ -420,6 +420,8 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
             )
         ).mappings().first()
         if existing is not None:
+            if existing["job_id"] != job_id:
+                raise ValueError("Provider idempotency key is already bound to another job")
             return dict(existing), False
         last_number = conn.execute(
             select(func.max(execution_attempts.c.attempt_number)).where(
@@ -443,7 +445,9 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
     timestamp = now_iso()
     with connect() as conn:
         attempt = conn.execute(
-            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+            select(execution_attempts).where(
+                execution_attempts.c.id == attempt_id
+            ).with_for_update()
         ).mappings().first()
         if attempt is None:
             return None
