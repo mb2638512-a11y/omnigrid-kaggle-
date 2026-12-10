@@ -75,14 +75,21 @@ class KaggleKernelProvider:
                 return number
 
             refresh = row.get("refreshAt")
-            refresh_at = datetime.fromisoformat(refresh.replace("Z", "+00:00")) if refresh else None
+            if not isinstance(refresh, str) or not refresh:
+                return QuotaSnapshot(**unknown)
+            refresh_at = datetime.fromisoformat(refresh.replace("Z", "+00:00"))
+            total_hours = hours(row["total"])
+            used_hours = hours(row["used"])
+            remaining_hours = hours(row["remaining"])
+            if used_hours > total_hours or remaining_hours > total_hours:
+                return QuotaSnapshot(**unknown)
             return QuotaSnapshot(
                 provider=self.name,
                 account_ref=settings.kaggle_kernel_owner or "configured-account",
                 resource=resource,
-                limit_hours=hours(row["total"]),
-                consumed_hours=hours(row["used"]),
-                available_hours=hours(row["remaining"]),
+                limit_hours=total_hours,
+                consumed_hours=used_hours,
+                available_hours=remaining_hours,
                 window_resets_at=refresh_at,
                 observed_at=datetime.now(timezone.utc),
                 confidence=QuotaConfidence.VERIFIED,
