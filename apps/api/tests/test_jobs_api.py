@@ -77,6 +77,31 @@ def test_queued_job_can_be_cancelled(tmp_path, monkeypatch):
     assert cancelled.json()["job"]["state"] == "cancelled"
 
 
+def test_queued_job_cannot_be_cancelled_after_dispatch_attempt_is_prepared(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "cancel-active-attempt.sqlite3"))
+    from app.db import init_db, create_execution_attempt
+    init_db()
+    submitted = client.post(
+        "/api/v1/jobs",
+        json={"name": "dispatching-job", "resource": "gpu",
+              "max_runtime_minutes": 30, "max_cost_usd": 0},
+        headers={"Idempotency-Key": "dispatching-job-key-01"},
+    )
+    assert submitted.status_code == 202
+    job_id = submitted.json()["job"]["id"]
+    attempt, created = create_execution_attempt(
+        job_id, "kaggle", "dispatching-job-provider-key"
+    )
+    assert created is True
+    assert attempt["status"] == "prepared"
+
+    cancelled = client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["cancelled"] is False
+    assert cancelled.json()["job"]["state"] == "queued"
+
+
 def test_postgres_job_and_outbox_are_transactional(monkeypatch):
     database_url = os.getenv("OMNIGRID_OUTBOX_TEST_DATABASE_URL")
     if not database_url:
