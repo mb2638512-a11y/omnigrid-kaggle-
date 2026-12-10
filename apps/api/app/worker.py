@@ -57,11 +57,47 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
                 summary["running"] += 1
                 continue
             if status.state == "failed":
-                finish_execution_attempt(
-                    attempt["id"], "failed",
-                    error_message=status.message or "Kaggle kernel failed.",
+                result_data = attempt.get("result") or {}
+                try:
+                    collected = await provider.collect_outputs_with_control(
+                        attempt["provider_execution_id"]
+                    )
+                    result_data["artifacts"] = collected["artifacts"]
+                    result_data["control"] = collected.get("control")
+                    result_data["checkpoint"] = collected.get("checkpoint")
+                except Exception as exc:
+                    result_data["artifact_collection_error"] = str(exc)[:1000]
+                remaining = int(result_data.get("remaining_runtime_minutes") or 0)
+                expected_checkpoint = result_data.get("checkpoint_uri")
+                checkpoint = result_data.get("checkpoint") or {}
+                control = result_data.get("control") or {}
+                checkpoint_uri = (
+                    control.get("checkpoint_uri")
+                    if control.get("status") == "checkpointed"
+                    else checkpoint.get("checkpoint_uri")
                 )
-                summary["failed"] += 1
+                checkpoint_job_id = checkpoint.get("job_id") or control.get("job_id")
+                if (settings.kaggle_checkpointing_enabled and remaining > 0
+                        and expected_checkpoint and checkpoint_uri == expected_checkpoint
+                        and checkpoint_job_id == job["id"]):
+                    finish_execution_attempt(
+                        attempt["id"], "failed",
+                        error_message=status.message or "Kaggle session failed after saving a checkpoint.",
+                        result=result_data, job_state_override="queued",
+                    )
+                    summary["continued"] += 1
+                    audit("scheduler.kaggle.failed_session_recovered", job["id"], {
+                        "attempt_id": attempt["id"],
+                        "remaining_runtime_minutes": remaining,
+                        "checkpoint_uri": expected_checkpoint,
+                    }, actor=holder_id)
+                else:
+                    finish_execution_attempt(
+                        attempt["id"], "failed",
+                        error_message=status.message or "Kaggle kernel failed.",
+                        result=result_data,
+                    )
+                    summary["failed"] += 1
                 continue
             if status.state != "completed":
                 continue
@@ -74,6 +110,7 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
                 result_data["artifacts"] = collected["artifacts"]
                 control = collected.get("control")
                 result_data["control"] = control
+                result_data["checkpoint"] = collected.get("checkpoint")
                 result_data.pop("artifact_collection_error", None)
             except Exception as exc:
                 control = None
@@ -84,10 +121,24 @@ async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dic
             control_status = control.get("status") if isinstance(control, dict) else None
             control_checkpoint = control.get("checkpoint_uri") if isinstance(control, dict) else None
 
-            if control_status == "checkpointed":
-                if (remaining > 0 and expected_checkpoint
-                        and control_checkpoint == expected_checkpoint
-                        and settings.kaggle_checkpointing_enabled):
+            checkpoint = result_data.get("checkpoint") or {}
+            checkpoint_uri = (
+                control_checkpoint if control_status == "checkpointed"
+                else checkpoint.get("checkpoint_uri")
+            )
+            checkpoint_job_id = checkpoint.get("job_id") or (
+                control.get("job_id") if isinstance(control, dict) else None
+            )
+            has_verified_checkpoint = bool(
+                remaining > 0 and expected_checkpoint
+                and checkpoint_uri == expected_checkpoint
+                and checkpoint_job_id == job["id"]
+                and settings.kaggle_checkpointing_enabled
+            )
+            if control_status == "checkpointed" or (
+                remaining > 0 and has_verified_checkpoint
+            ):
+                if has_verified_checkpoint:
                     finish_execution_attempt(
                         attempt["id"], "succeeded", result=result_data,
                         job_state_override="queued",
@@ -192,13 +243,26 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
         remaining_runtime = total_runtime
         checkpoint_uri = job.get("checkpoint_uri")
         previous = attempts[0] if attempts else None
-        if previous and previous["status"] == "succeeded":
+        if previous and previous["status"] in {"succeeded", "failed"}:
             previous_result = previous.get("result") or {}
             previous_control = previous_result.get("control") or {}
-            if previous_control.get("status") != "checkpointed":
+            previous_checkpoint = previous_result.get("checkpoint") or {}
+            checkpoint_status = previous_control.get("status") == "checkpointed"
+            recoverable_failure = (
+                previous["status"] == "failed"
+                and settings.kaggle_checkpointing_enabled
+                and bool(previous_checkpoint.get("checkpoint_uri"))
+            )
+            if not checkpoint_status and not recoverable_failure:
                 continue
             remaining_runtime = int(previous_result.get("remaining_runtime_minutes") or 0)
-            checkpoint_uri = previous_control.get("checkpoint_uri") or previous_result.get("checkpoint_uri")
+            checkpoint_uri = (
+                previous_control.get("checkpoint_uri")
+                if checkpoint_status else previous_checkpoint.get("checkpoint_uri")
+            ) or previous_result.get("checkpoint_uri")
+            if (previous_checkpoint.get("job_id") not in {None, job["id"]}
+                    or not checkpoint_uri):
+                continue
         if remaining_runtime <= 0:
             summary["blocked"] += 1
             continue
