@@ -97,3 +97,22 @@ def test_postgres_job_and_outbox_are_transactional(monkeypatch):
             select(outbox_events).where(outbox_events.c.aggregate_id == job_id)
         ).mappings().all()
     assert len(events) == 1
+
+
+def test_scheduler_preview_never_claims_unknown_capacity(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "scheduler-preview.sqlite3"))
+    from app.db import init_db
+    init_db()
+    submitted = client.post(
+        "/api/v1/jobs",
+        json={"name": "preview-job", "resource": "gpu", "max_runtime_minutes": 30, "max_cost_usd": 0},
+        headers={"Idempotency-Key": "preview-job-key-01"},
+    )
+    assert submitted.status_code == 202
+    preview = client.get("/api/v1/scheduler/preview")
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["dispatch_enabled"] is False
+    assert body["items"][0]["state"] == "blocked"
+    assert body["items"][0]["reason"] == "no_verified_capacity"
