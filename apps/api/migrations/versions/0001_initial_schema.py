@@ -13,7 +13,7 @@ def upgrade():
     audit_id = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
     op.create_table(
         "audit_events",
-        sa.Column("id", audit_id, primary_key=True, autoincrement=True),
+        sa.Column("id", audit_id, sa.Identity(), primary_key=True, autoincrement=True),
         sa.Column("event_type", sa.Text(), nullable=False),
         sa.Column("actor", sa.Text(), nullable=False, server_default="system"),
         sa.Column("resource", sa.Text(), nullable=True),
