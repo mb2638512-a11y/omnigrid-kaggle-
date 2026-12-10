@@ -1,10 +1,31 @@
+import json
 import re
-from fastapi import APIRouter, HTTPException, Query
+from uuid import uuid4
+from datetime import datetime, timezone
+from typing import Literal
+from fastapi import APIRouter, HTTPException, Query, Header
+from pydantic import BaseModel, Field, field_validator
 from .kaggle_cli import cli
-from .db import audit, recent_events
+from .db import (audit, recent_events, create_job, get_job, list_jobs,
+                 queue_summary, cancel_queued_job)
 
 router=APIRouter(prefix="/api/v1")
 KERNEL_REF=re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+class JobSubmission(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    resource: Literal["cpu","gpu","tpu"]
+    payload: dict = Field(default_factory=dict)
+    max_runtime_minutes: int | None = Field(default=None, ge=1, le=10080)
+    max_cost_usd: float | None = Field(default=None, ge=0, le=100000)
+    checkpoint_uri: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("payload")
+    @classmethod
+    def payload_must_be_bounded(cls, value):
+        if len(json.dumps(value, separators=(",",":")).encode("utf-8")) > 16384:
+            raise ValueError("payload must be at most 16 KiB")
+        return value
 
 @router.get("/kaggle/status")
 async def kaggle_status():
@@ -54,6 +75,38 @@ async def kernel_logs(owner:str,slug:str):
     r=await cli.run(["kernels","logs",ref],60)
     if not r.ok: raise HTTPException(503,detail={"message":"Kernel logs unavailable","stderr":r.stderr[-1500:]})
     return {"kernel":ref,"output":r.stdout}
+
+@router.post("/jobs", status_code=202)
+async def submit_job(request: JobSubmission, idempotency_key: str = Header(min_length=8, max_length=128)):
+    """Accept a workload request durably; dispatch is a separate, not-yet-enabled phase."""
+    now=datetime.now(timezone.utc).isoformat()
+    job, created=create_job({"id":str(uuid4()),"idempotency_key":idempotency_key,
+        "name":request.name,"resource":request.resource,"payload":request.payload,
+        "max_runtime_minutes":request.max_runtime_minutes,"max_cost_usd":request.max_cost_usd,
+        "checkpoint_uri":request.checkpoint_uri,"created_at":now})
+    if not created and (job["name"] != request.name or job["resource"] != request.resource):
+        raise HTTPException(409,"Idempotency key was already used for a different workload.")
+    if created:
+        audit("job.accepted",job["id"],{"resource":job["resource"],"state":job["state"]})
+    return {"job":job,"created":created,"dispatch_enabled":False,
+            "message":"Job safely stored. It remains queued until a verified provider adapter and scheduler are enabled."}
+
+@router.get("/jobs")
+async def jobs(limit:int=Query(50,ge=1,le=200)):
+    return {"items":list_jobs(limit),"queue":queue_summary(),"dispatch_enabled":False}
+
+@router.get("/jobs/{job_id}")
+async def job_detail(job_id:str):
+    job=get_job(job_id)
+    if not job: raise HTTPException(404,"Job not found")
+    return {"job":job,"dispatch_enabled":False}
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id:str):
+    job,changed=cancel_queued_job(job_id)
+    if not job: raise HTTPException(404,"Job not found")
+    if changed: audit("job.cancelled",job_id,{"state":"cancelled"})
+    return {"job":job,"cancelled":changed}
 
 @router.get("/audit")
 async def audit_log(limit:int=Query(50,ge=1,le=200)):
