@@ -46,7 +46,10 @@ def test_kaggle_capacity_reports_verified_weekly_24_7_coverage(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["window_hours"] == 168
-    gpu, tpu = body["resources"]
+    cpu, gpu, tpu = body["resources"]
+    assert cpu["resource"] == "cpu"
+    assert cpu["quota_verified"] is True
+    assert cpu["weekly_continuous_coverage_percent"] == pytest.approx(9 / 168 * 100)
     assert gpu["resource"] == "gpu"
     assert gpu["quota_verified"] is True
     assert gpu["weekly_continuous_coverage_percent"] == pytest.approx(30 / 168 * 100)
