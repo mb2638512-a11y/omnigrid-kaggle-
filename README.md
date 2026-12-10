@@ -10,18 +10,18 @@ Submit a workload once. OMNIGRID should validate its resource needs and budget, 
 
 ## Current implementation
 
-- Responsive Next.js dashboard now reads provider diagnostics and persisted job queue state from the API.
+- Responsive Next.js dashboard reads provider diagnostics and persisted job queue state from the API.
 - FastAPI Kaggle diagnostics, own-kernel listing, status, and logs.
-- Durable local-development job intake with idempotency keys, list/detail, and queued-job cancellation.
+- SQLAlchemy database layer supports PostgreSQL and SQLite; Docker Compose now starts PostgreSQL 16 by default.
+- Durable job intake with unique idempotency keys, list/detail, and queued-job cancellation.
 - Provider-neutral CPU/GPU/TPU contracts, quota confidence model, capacity math, and warm-standby rotation policy.
-- Architecture docs for control-plane independence, provider adapters, quota ledger, checkpointing, failover, and phased production deployment.
-- GitHub Actions API test workflow.
+- GitHub Actions API tests and Next.js production build.
 
 ## Not implemented yet
 
+- Versioned Alembic migrations, transactional outbox, distributed scheduler leases, backup/restore and production database operations.
 - Live Kaggle notebook push/run lifecycle and actual account quota discovery.
 - Provider dispatch/scheduler and worker heartbeat.
-- PostgreSQL migrations, transactional outbox, production durable queue, and object storage.
 - Checkpoint upload/restore and real traffic cutover.
 - User authentication, tenant isolation, public API hardening.
 - A non-Kaggle provider adapter and production deployment.
@@ -35,18 +35,18 @@ The dashboard and API must not be presented as a live compute execution service 
 - `apps/api/app/providers`: provider-neutral adapter contracts.
 - `docs/24-7-compute-architecture.md`: target system design and acceptance criteria.
 - `docs/workload-queue.md`: current job API contract and limitations.
-- Docker Compose for local development.
+- Docker Compose: PostgreSQL 16, API, and web development services.
 
 ## Local development
 
 1. Copy `.env.example` to `.env`.
-2. Configure Kaggle credentials only in the API host environment.
-3. Run `docker compose up --build`.
-4. Open `http://localhost:3000`; API docs are at `http://localhost:8000/docs`.
-5. Confirm `GET /health`, then inspect `GET /api/v1/kaggle/status`.
-6. Submit a metadata-only test job using `POST /api/v1/jobs`.
+2. Set a non-default `POSTGRES_PASSWORD` for your local database.
+3. Configure Kaggle credentials only in the API host environment.
+4. Run `docker compose up --build`.
+5. Open `http://localhost:3000`; API docs are at `http://localhost:8000/docs`.
+6. Confirm `GET /health`, inspect `GET /api/v1/kaggle/status`, and submit a metadata-only test job using `POST /api/v1/jobs`.
 
-Do not expose the current API publicly. It does not yet have authentication or tenant isolation.
+Do not expose the current API publicly. It does not yet have full authentication or tenant isolation.
 
 ## Reality and safety
 
