@@ -70,6 +70,8 @@ class WorkloadRequest:
     idempotency_key: str | None = None
     template_id: str | None = None
     payload: dict | None = None
+    total_runtime_minutes: int | None = None
+    remaining_runtime_minutes: int | None = None
 
 
 @dataclass(frozen=True)
