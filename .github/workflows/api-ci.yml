@@ -15,6 +15,9 @@ on:
       - "apps/web/**"
       - ".github/workflows/api-ci.yml"
       - "docker-compose.yml"
+      - "provider-templates/kaggle/**"
+      - ".env.example"
+      - "README.md"
 
 jobs:
   api:
