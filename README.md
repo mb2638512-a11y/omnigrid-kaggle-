@@ -21,7 +21,7 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 
 The scheduler worker is still an outbox reconciler and does not dispatch jobs. Manual Kaggle dispatch is a guarded operator action, not automatic scheduling. It requires an explicit server-side feature flag, credentials, verified GPU/TPU quota, a zero-dollar budget, and an approved template. It is not enabled by default.
 
-Quota does not prove immediate capacity. If the CLI/account cannot return a valid quota snapshot, OMNIGRID reports unknown and blocks manual dispatch. The adapter does not execute user-supplied source code.
+Quota does not prove immediate capacity. If the CLI/account cannot return a valid quota snapshot, OMNIGRID reports unknown and blocks manual dispatch. The adapter does not execute user-supplied source code. It injects job parameters as JSON data in omnigrid-job.json; approved templates must never eval/exec those values. Checkpoint URLs are short-lived and must not be printed or copied into outputs.
 
 The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation. Output files are stored in the configured private S3-compatible bucket. Checkpoint creation/restore and traffic cutover are still pending.
 
