@@ -226,7 +226,7 @@ async def dispatch_job(job_id: str):
     )
     try:
         execution = await provider.submit(workload)
-        saved = mark_execution_attempt_submitted(attempt["id"], execution.execution_id)
+        saved = mark_execution_attempt_submitted(attempt["id"], execution.execution_id, worker_id=dispatcher_id)
         audit("job.kaggle.submitted", job_id, {
             "attempt_id": attempt["id"], "kernel_ref": execution.execution_id,
             "quota_remaining_hours_at_submit": quota.available_hours,
@@ -234,7 +234,7 @@ async def dispatch_job(job_id: str):
         return {"job_id": job_id, "attempt": saved, "submitted": True,
                 "message": "Kaggle accepted or reconciled the private kernel reference."}
     except Exception as exc:
-        finish_execution_attempt(attempt["id"], "unknown", error_message=str(exc))
+        finish_execution_attempt(attempt["id"], "unknown", error_message=str(exc), worker_id=dispatcher_id)
         audit("job.kaggle.submission_unknown", job_id, {
             "attempt_id": attempt["id"], "reason": str(exc)[:1000],
         }, actor="operator")
