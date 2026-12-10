@@ -1,0 +1,19 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    app_name: str = "OMNIGRID Kaggle API"
+    environment: str = "development"
+    database_path: str = "./data/omnigrid.sqlite3"
+    kaggle_cli_path: str = "kaggle"
+    kaggle_command_timeout_seconds: int = 45
+    kaggle_api_token: str | None = None
+    kaggle_username: str | None = None
+    kaggle_key: str | None = None
+    cors_origins: str = "http://localhost:3000"
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+settings = Settings()
