@@ -8,22 +8,25 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - PostgreSQL + SQLite persistence with Alembic migrations through revision 0004.
 - Idempotent job intake and atomic transactional outbox.
 - Database-backed scheduler lease renewal, independent worker, and heartbeat registry.
-- Durable execution-attempt ledger with provider idempotency and job state transitions.
+- Durable execution-attempt ledger with provider idempotency, active-attempt fencing and job state transitions.
 - Read-only fail-closed placement preview and worker health endpoint.
 - Kaggle weekly GPU/TPU quota query through official CLI JSON output, with unknown fallback.
-- Gated Kaggle kernel adapter for pre-approved server-side templates.
+- Gated Kaggle kernel adapter for reviewed server-side templates, including a sample private GPU smoke-test template.
 - Operator-triggered manual dispatch and status reconciliation endpoints; dispatch disabled by default.
-- S3-compatible artifact store with MinIO in Docker Compose; Kaggle outputs are downloaded and persisted on status reconciliation.
+- S3-compatible artifact store with MinIO in Docker Compose; completed Kaggle outputs are persisted on status reconciliation.
+- Short-lived signed checkpoint downloads for approved internet-enabled templates when a public HTTPS artifact endpoint is configured.
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
-- CI covers migrations, PostgreSQL persistence, worker safety, provider adapter tests, artifact storage and web production build.
+- CI covers migrations, PostgreSQL persistence, worker safety/fencing, provider adapter tests, artifact storage, Compose config and web production build.
 
 ## Important current boundary
 
-The scheduler worker is still an outbox reconciler and does not dispatch jobs. Manual Kaggle dispatch is a guarded operator action, not automatic scheduling. It requires an explicit server-side feature flag, credentials, verified GPU/TPU quota, a zero-dollar budget, and an approved template. It is not enabled by default.
+The scheduler worker does not dispatch jobs automatically. Manual Kaggle dispatch is a guarded operator action, not automatic scheduling. It requires an explicit server-side feature flag, credentials, verified GPU/TPU quota, a zero-dollar budget, and an approved template. It is not enabled by default.
 
-Quota does not prove immediate capacity. If the CLI/account cannot return a valid quota snapshot, OMNIGRID reports unknown and blocks manual dispatch. The adapter does not execute user-supplied source code. It injects job parameters as JSON data in omnigrid-job.json; approved templates must never eval/exec those values. Checkpoint URLs are short-lived and must not be printed or copied into outputs.
+Quota does not prove immediate capacity. If the CLI/account cannot return a valid quota snapshot, OMNIGRID reports unknown and blocks manual dispatch. The adapter does not execute user-supplied source code. It writes job parameters to a JSON context file for reviewed templates to read as data.
 
-The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation. Output files are stored in the configured private S3-compatible bucket. Checkpoint creation/restore and traffic cutover are still pending.
+The official CLI supports kernel push (which runs the kernel), status, logs, and output download; it exposes delete rather than a safe run-stop command. OMNIGRID therefore does not treat deletion as cancellation. Output files are stored in the configured private S3-compatible bucket.
+
+Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from Kaggle. The local MinIO endpoint is private to Docker and is not reachable from Kaggle; without OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL, checkpoint restore is blocked. Checkpoint creation during a running job and automatic worker rotation are not yet implemented.
 
 "24/7" describes the target availability of the control plane, not unlimited free Kaggle compute. Continuous compute needs authorized capacity with its own limits and costs.
 
@@ -32,8 +35,8 @@ The official CLI supports kernel push (which runs the kernel), status, logs, and
 1. Copy .env.example to .env.
 2. Change POSTGRES_PASSWORD and MINIO_ROOT_PASSWORD.
 3. Keep MINIO_ROOT_USER and OMNIGRID_ARTIFACT_ACCESS_KEY aligned; keep MINIO_ROOT_PASSWORD and OMNIGRID_ARTIFACT_SECRET_KEY aligned.
-4. Configure Kaggle credentials only on the API host.
-5. Place reviewed templates under KAGGLE_KERNEL_TEMPLATE_ROOT, each with kernel-metadata.json and its declared code file.
+4. Configure Kaggle credentials only on the API host; never paste tokens into chat or commit them.
+5. Add reviewed templates under provider-templates/kaggle; Compose mounts that directory read-only.
 6. Keep OMNIGRID_KAGGLE_DISPATCH_ENABLED=false until account access, quota and template behavior are verified.
 7. Run docker compose up --build.
 8. Open http://localhost:3000; API docs: http://localhost:8000/docs. MinIO console: http://localhost:9001.
