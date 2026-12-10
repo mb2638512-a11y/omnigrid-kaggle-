@@ -250,10 +250,21 @@ def test_checkpoint_upload_context_injects_runtime_and_stable_checkpoint_uri(mon
     runtime_dir.mkdir()
     runtime_source = runtime_dir / "omnigrid_runtime.py"
     runtime_source.write_text("# trusted runtime helper\n")
+    (template / "kernel.py").write_text(
+        "from omnigrid_runtime import OmniGridRuntime\n"
+        "runtime.restore_checkpoint('state.bin')\n"
+        "runtime.prepare_continuation(save_state)\n"
+        "runtime.mark_completed()\n"
+    )
+    from dataclasses import replace
+    long_workload = replace(
+        workload(), max_runtime_minutes=120,
+        total_runtime_minutes=240, remaining_runtime_minutes=240,
+    )
 
     store = FakeArtifactStore()
     provider = KaggleKernelProvider(FakeKaggleCLI(), store=store)
-    temp, _, workdir = provider._prepare_template(workload())
+    temp, _, workdir = provider._prepare_template(long_workload)
     try:
         context = json.loads((workdir / "omnigrid-job.json").read_text())
         assert context["checkpointing_enabled"] is True
