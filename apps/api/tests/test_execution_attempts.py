@@ -7,6 +7,8 @@ from app.config import settings
 from app.db import (
     create_execution_attempt,
     claim_execution_attempt,
+    connect,
+    execution_attempts,
     create_job,
     finish_execution_attempt,
     get_job,
@@ -128,3 +130,45 @@ def test_execution_attempt_dispatch_lease_fences_other_workers(tmp_path, monkeyp
     assert claim_execution_attempt(attempt["id"], "dispatcher-b") is None
     renewed = claim_execution_attempt(attempt["id"], "dispatcher-a", lease_seconds=180)
     assert renewed["worker_id"] == "dispatcher-a"
+
+
+def test_expired_dispatcher_cannot_finalize_after_lease_is_taken_over(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from sqlalchemy import update
+
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempt-fencing.sqlite3"))
+    init_db()
+    job_id = str(uuid4())
+    create_job({
+        "id": job_id,
+        "idempotency_key": f"fencing-job-{job_id}",
+        "name": "fencing",
+        "resource": "gpu",
+        "payload": {"template_id": "approved-gpu"},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    attempt, _ = create_execution_attempt(job_id, "kaggle", "fencing-provider-key")
+    claim_execution_attempt(attempt["id"], "dispatcher-old", lease_seconds=5)
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    with connect() as conn:
+        conn.execute(
+            update(execution_attempts)
+            .where(execution_attempts.c.id == attempt["id"])
+            .values(lease_expires_at=expired)
+        )
+    new_owner = claim_execution_attempt(attempt["id"], "dispatcher-new", lease_seconds=120)
+    assert new_owner["worker_id"] == "dispatcher-new"
+    with pytest.raises(ValueError, match="lease was lost"):
+        mark_execution_attempt_submitted(
+            attempt["id"], "owner/kernel", worker_id="dispatcher-old"
+        )
+    with pytest.raises(ValueError, match="lease was lost"):
+        finish_execution_attempt(
+            attempt["id"], "unknown", error_message="late failure",
+            worker_id="dispatcher-old",
+        )
+    accepted = mark_execution_attempt_submitted(
+        attempt["id"], "owner/kernel", worker_id="dispatcher-new"
+    )
+    assert accepted["status"] == "submitted"
