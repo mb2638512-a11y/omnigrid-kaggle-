@@ -41,6 +41,8 @@ if target_steps < 1 or target_steps > 1000000:
 
 while state["completed_steps"] < target_steps:
     if runtime.should_stop():
+        if not context.get("checkpointing_enabled"):
+            raise RuntimeError("Session deadline reached but checkpointing is not enabled")
         runtime.prepare_continuation(save_state)
         print("OMNIGRID_SESSION_CHECKPOINTED")
         break
