@@ -5,16 +5,16 @@
 - FastAPI control plane with PostgreSQL/SQLite persistence and Alembic migrations.
 - Docker Compose PostgreSQL, API, independent scheduler worker, and web app.
 - Kaggle CLI diagnostics, own-kernel listing/status/logs; read-only.
-- Durable job intake with idempotency keys and atomic job + outbox insertion.
-- Outbox claim/ack/retry with ownership and expiry.
-- Exclusive scheduler lease with renewal, expiry, and owner-only release.
-- Active outbox reconciliation worker. It audits accepted jobs and leaves them queued while verified provider capacity is unavailable.
+- Durable idempotent job intake and atomic transactional outbox.
+- Bounded outbox claims, owner-scoped ack/retry, and scheduler leases.
+- Independent worker loop with worker registry, heartbeats, and graceful offline status.
+- Worker liveness endpoint: `GET /api/v1/scheduler/workers`.
 - Read-only fail-closed placement preview.
-- Responsive dashboard and API CI.
+- Responsive dashboard and CI.
 
 ## Worker behavior
 
-The Compose worker starts only after the API health check succeeds, ensuring Alembic migrations have run. It polls every 10 seconds, acquires a database-backed scheduler lease, claims outbox events, validates job records, writes audit events, and acknowledges successfully reconciled events. Failed events are released for retry. No job is submitted to Kaggle and no payload is executed.
+The Compose worker starts only after the API is healthy, ensuring Alembic migrations have run. It polls every 10 seconds, records a heartbeat, acquires the scheduler lease, reconciles accepted outbox events, writes audit records, and leaves jobs queued while provider capacity is unverified. The API reports stale workers after 30 seconds without a heartbeat. No job is submitted to Kaggle and no payload is executed.
 
 ## Verified Kaggle interface
 
@@ -22,7 +22,7 @@ The official Kaggle CLI integration currently enables diagnostics, own-kernel li
 
 ## Remaining production work
 
-- Durable execution attempts, provider idempotency, worker registration/heartbeat and fencing.
+- Durable execution attempts, provider idempotency, and job state transitions.
 - Verified Kaggle kernel submission and status lifecycle.
 - Checkpoint/restore and graceful worker rotation.
 - Backup/restore, connection-pool tuning, monitoring and operational runbooks.
