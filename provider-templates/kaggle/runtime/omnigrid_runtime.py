@@ -31,6 +31,8 @@ class OmniGridRuntime:
         self.context = json.loads(self.context_path.read_text(encoding="utf-8"))
         self.started_monotonic = time.monotonic()
         self.max_runtime_seconds = max(60, int(self.context.get("max_runtime_minutes") or 1) * 60)
+        self.total_runtime_minutes = max(1, int(self.context.get("total_runtime_minutes") or self.context.get("max_runtime_minutes") or 1))
+        self.remaining_runtime_minutes = max(1, int(self.context.get("remaining_runtime_minutes") or self.total_runtime_minutes))
         self.safety_margin_seconds = min(600, max(30, int(self.max_runtime_seconds * 0.08)))
         self.checkpoint_interval_seconds = max(
             30, min(int(self.context.get("checkpoint_interval_seconds") or 300), 3600)
@@ -124,7 +126,7 @@ class OmniGridRuntime:
         return uri
 
     def _write_control_manifest(self, status: str, checkpoint_uri: str | None = None):
-        if status not in {"checkpointed", "completed"}:
+        if status not in {"checkpointed", "completed", "budget_exhausted"}:
             raise ValueError("Unsupported OMNIGRID control status")
         manifest = {
             "schema_version": 1,
@@ -141,7 +143,13 @@ class OmniGridRuntime:
     def prepare_continuation(self, save_callback) -> str:
         """Save and upload state, then mark this session ready for a new Kaggle session."""
         checkpoint_uri = self.upload_checkpoint(save_callback())
-        self._write_control_manifest("checkpointed", checkpoint_uri)
+        remaining_after_session = max(0, self.remaining_runtime_minutes - int(self.context.get("max_runtime_minutes") or 0))
+        status = "checkpointed" if remaining_after_session > 0 else "budget_exhausted"
+        manifest = self._write_control_manifest(status, checkpoint_uri)
+        manifest["remaining_runtime_minutes"] = remaining_after_session
+        Path.cwd().joinpath("omnigrid-control.json").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8"
+        )
         return checkpoint_uri
 
     def mark_completed(self):
