@@ -77,6 +77,7 @@ class ExecutionRef:
     provider: str
     execution_id: str
     submitted_at: datetime
+    metadata: dict | None = None
 
 
 @dataclass(frozen=True)
