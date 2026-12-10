@@ -10,7 +10,7 @@ from .config import settings
 from .kaggle_cli import cli
 from .placement import plan_placement
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
-                 queue_summary, cancel_queued_job, list_workers)
+                 queue_summary, cancel_queued_job, list_workers, list_execution_attempts)
 
 async def require_api_access(authorization: str | None = Header(default=None)):
     """Temporary single-token production gate; replace with tenant auth before public launch."""
@@ -118,6 +118,14 @@ async def job_detail(job_id:str):
     job=get_job(job_id)
     if not job: raise HTTPException(404,"Job not found")
     return {"job":job,"dispatch_enabled":False}
+
+
+@router.get("/jobs/{job_id}/attempts")
+async def job_attempts(job_id: str):
+    if not get_job(job_id):
+        raise HTTPException(404, "Job not found")
+    return {"items": list_execution_attempts(job_id),
+            "message": "Execution attempts are recorded when a verified provider dispatcher is enabled."}
 
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id:str):
