@@ -69,3 +69,13 @@ def test_download_requires_configured_bucket_and_size_limit(tmp_path, monkeypatc
     )
     assert destination.read_bytes() == b"abc"
     assert len(client.downloads) == 1
+
+
+def test_upload_directory_rejects_symlinked_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    real = tmp_path / "real-output"
+    real.mkdir()
+    link = tmp_path / "linked-output"
+    link.symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="cannot be a symlink"):
+        S3ArtifactStore(FakeS3()).upload_directory(link, "safe/prefix")
