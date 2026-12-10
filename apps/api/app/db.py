@@ -186,10 +186,19 @@ def queue_summary():
 
 
 def cancel_queued_job(job_id):
+    """Cancel only jobs that have not entered a prepared or active provider attempt."""
     timestamp = now_iso()
+    active_attempt = select(execution_attempts.c.id).where(
+        execution_attempts.c.job_id == job_id,
+        execution_attempts.c.status.in_(("prepared", "unknown", "submitted", "running")),
+    ).exists()
     with connect() as conn:
         result = conn.execute(
-            update(jobs).where(jobs.c.id == job_id, jobs.c.state == "queued").values(
+            update(jobs).where(
+                jobs.c.id == job_id,
+                jobs.c.state == "queued",
+                ~active_attempt,
+            ).values(
                 state="cancelled", status_message="Cancelled before dispatch.",
                 updated_at=timestamp,
             )
