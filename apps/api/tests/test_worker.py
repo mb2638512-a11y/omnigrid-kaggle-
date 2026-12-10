@@ -203,8 +203,8 @@ def test_worker_chains_checkpointed_kaggle_session_with_remaining_budget(tmp_pat
             return {
                 "artifacts": ["s3://omnigrid-artifacts/kaggle/outputs/result.json"],
                 "control": {
-                    "schema_version": 1, "status": "checkpointed",
-                    "checkpoint_uri": checkpoint_uri,
+                    "schema_version": 1, "job_id": job_id,
+                    "status": "checkpointed", "checkpoint_uri": checkpoint_uri,
                 },
             }
 
