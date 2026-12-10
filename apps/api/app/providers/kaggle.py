@@ -118,6 +118,13 @@ class KaggleKernelProvider:
         code_path = (template / code_file).resolve(strict=True)
         if template not in code_path.parents or not code_path.is_file():
             raise ValueError("code_file must resolve inside the approved template")
+        checkpoint_download_url = None
+        if workload.checkpoint_uri:
+            if metadata.get("enable_internet") is not True:
+                raise ValueError("Checkpoint restore requires an operator-approved internet-enabled template")
+            checkpoint_download_url = S3ArtifactStore().presign_download(
+                workload.checkpoint_uri, expires_in=900
+            )
         temp = tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-")
         workdir = Path(temp.name) / "kernel"
         shutil.copytree(template, workdir)
@@ -143,6 +150,7 @@ class KaggleKernelProvider:
             "max_runtime_minutes": workload.max_runtime_minutes,
             "max_cost_usd": workload.max_cost_usd,
             "checkpoint_uri": workload.checkpoint_uri,
+            "checkpoint_download_url": checkpoint_download_url,
             "template_id": template_id,
             "parameters": payload,
             "output_prefix": f"kaggle/{kernel_ref}/outputs",
