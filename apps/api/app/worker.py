@@ -18,17 +18,18 @@ from .db import (
     heartbeat_worker,
     mark_worker_offline,
     release_scheduler_lease,
+    renew_scheduler_lease,
     retry_outbox_event,
 )
 
 LEASE_NAME = "omnigrid-scheduler"
-WORKER_ID = os.getenv("OMNIGRID_WORKER_ID") or f"{socket.gethostname()}-{uuid4()}"
+WORKER_ID = f"{os.getenv('OMNIGRID_WORKER_ID') or socket.gethostname()}-{uuid4().hex[:8]}"
 
 
 def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
     """Run one leased reconciliation cycle; returns a compact operational summary."""
     heartbeat_worker(holder_id, role="scheduler", details={"dispatch_enabled": False})
-    if not acquire_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=30):
+    if not acquire_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=120):
         return {"lease_acquired": False, "claimed": 0, "acknowledged": 0, "retried": 0}
 
     claimed_count = acknowledged = retried = 0
@@ -36,6 +37,8 @@ def run_once(holder_id: str = WORKER_ID, batch_size: int = 20) -> dict:
         events = claim_outbox_events(holder_id, limit=batch_size, lease_seconds=60)
         claimed_count = len(events)
         for event in events:
+            if not renew_scheduler_lease(LEASE_NAME, holder_id, ttl_seconds=120):
+                break
             try:
                 if event["event_type"] != "job.accepted":
                     raise ValueError(f"Unsupported outbox event: {event['event_type']}")
