@@ -8,9 +8,10 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - PostgreSQL + SQLite persistence with Alembic migrations.
 - Idempotent job intake and atomic transactional outbox.
 - Database-backed scheduler lease and outbox reconciliation worker.
-- Read-only fail-closed placement preview.
+- Worker registry with heartbeat, stale-worker detection, and graceful offline state.
+- Read-only fail-closed placement preview and worker health endpoint.
 - Kaggle CLI diagnostics, own-kernel listing/status/logs.
-- CI tests migrations, PostgreSQL persistence, outbox, scheduler safety, and web build.
+- CI for migrations, PostgreSQL persistence, worker safety, and web production build.
 
 ## Important current boundary
 
@@ -26,4 +27,4 @@ The background worker reconciles accepted jobs and keeps them queued when verifi
 4. Run `docker compose up --build`.
 5. Open `http://localhost:3000`; API docs: `http://localhost:8000/docs`.
 
-The Compose worker starts after the API is healthy and polls the durable outbox every 10 seconds. Do not expose the current API publicly; multi-user authentication and tenant isolation are not complete.
+The Compose worker starts after the API is healthy and polls the durable outbox every 10 seconds. Worker liveness is available at `/api/v1/scheduler/workers`. Do not expose the current API publicly; multi-user authentication and tenant isolation are not complete.
