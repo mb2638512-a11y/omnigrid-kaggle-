@@ -146,7 +146,7 @@ def create_job(job):
             result = conn.execute(insert(jobs).values(**values).on_conflict_do_nothing(
                 index_elements=[jobs.c.idempotency_key]
             ))
-        created = result.rowcount == 1
+        created = result.scalar_one_or_none() is not None
         if created:
             conn.execute(outbox_events.insert().values(
                 event_type="job.accepted", aggregate_id=job["id"],
