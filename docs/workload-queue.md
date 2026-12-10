@@ -20,7 +20,7 @@ Endpoints:
 
 Manual dispatch requires the server-side feature flag, valid server-side Kaggle credentials, a configured owner and approved template root, a GPU/TPU job, finite runtime within the configured cap, explicit zero-dollar budget, an approved template_id, and a verified quota snapshot sufficient for the requested runtime. It is an operator action protected by the API access dependency; it is not called by the background scheduler. Unknown quota blocks dispatch.
 
-Submission uses a deterministic provider idempotency key and checks the kernel status before pushing. If the outcome is uncertain, the attempt is retained as unknown so a later dispatch request can reconcile before attempting another push. A refresh endpoint reads provider status and persists running/completed/failed transitions. On completion, the endpoint downloads output files and persists them in the private object store. No automatic cancellation is claimed.
+Submission uses a deterministic provider idempotency key and checks the kernel status before pushing. A database-backed attempt lease fences one dispatcher; only the current lease owner may record provider acceptance or an uncertain outcome. If a dispatcher dies, another can take over after lease expiry and reconcile the same provider reference. If the outcome is uncertain, the attempt is retained as unknown so a later dispatch request can reconcile before attempting another push. A refresh endpoint reads provider status and persists running/completed/failed transitions. On completion, the endpoint downloads output files and persists them in the private object store. No automatic cancellation is claimed.
 
 ## Persistence and outbox
 
