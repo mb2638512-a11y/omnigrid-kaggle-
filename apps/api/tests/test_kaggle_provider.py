@@ -6,23 +6,28 @@ import pytest
 
 from app.config import settings
 from app.kaggle_cli import CommandResult
-from app.providers.base import ResourceKind, WorkloadRequest
+from app.providers.base import QuotaConfidence, ResourceKind, WorkloadRequest
 from app.providers.kaggle import KaggleKernelProvider
 
 
 class FakeKaggleCLI:
     executable = "/usr/bin/kaggle"
 
-    def __init__(self, missing_before_push=False):
+    def __init__(self, missing_before_push=False, quota_output=None):
         self.calls = []
         self.missing_before_push = missing_before_push
         self.checked_missing = False
+        self.quota_output = quota_output
 
     def configured(self):
         return True
 
     async def run(self, args, timeout=None):
         self.calls.append((args, timeout))
+        if args[:3] == ["quota", "--format", "json"]:
+            if self.quota_output is None:
+                return CommandResult(False, 1, "", "quota unavailable")
+            return CommandResult(True, 0, self.quota_output, "")
         if args[:2] == ["kernels", "status"] and self.missing_before_push and not self.checked_missing:
             self.checked_missing = True
             return CommandResult(False, 1, "", "404 Not Found")
@@ -114,3 +119,30 @@ def test_kaggle_submit_reconciles_existing_kernel_without_duplicate_push(monkeyp
     assert ref.execution_id.startswith("test-owner/omnigrid-")
     assert len(client.calls) == 1
     assert client.calls[0][0][:2] == ["kernels", "status"]
+
+
+def test_kaggle_quota_json_is_parsed_as_verified_hours():
+    output = json.dumps([{
+        "resource": "GPU",
+        "used": "5.00h",
+        "remaining": "25.00h",
+        "total": "30.00h",
+        "refreshAt": "2026-12-15T00:00:00+00:00",
+    }])
+    snapshot = asyncio.run(
+        KaggleKernelProvider(FakeKaggleCLI(quota_output=output)).read_quota(ResourceKind.GPU)
+    )
+    assert snapshot.confidence == QuotaConfidence.VERIFIED
+    assert snapshot.consumed_hours == 5
+    assert snapshot.available_hours == 25
+    assert snapshot.limit_hours == 30
+
+
+def test_kaggle_quota_missing_or_unparseable_stays_unknown():
+    provider = KaggleKernelProvider(FakeKaggleCLI(quota_output="No quota information available"))
+    snapshot = asyncio.run(provider.read_quota(ResourceKind.TPU))
+    assert snapshot.confidence == QuotaConfidence.UNKNOWN
+    assert snapshot.available_hours is None
+
+    cpu = asyncio.run(provider.read_quota(ResourceKind.CPU))
+    assert cpu.confidence == QuotaConfidence.UNKNOWN
