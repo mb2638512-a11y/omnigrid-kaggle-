@@ -397,6 +397,15 @@ execution_attempts = Table(
 )
 
 
+def serialize_attempt(row):
+    if row is None:
+        return None
+    item = dict(row)
+    raw_result = item.pop("result_json", None)
+    item["result"] = json.loads(raw_result) if raw_result else None
+    return item
+
+
 def create_execution_attempt(job_id: str, provider: str, provider_idempotency_key: str,
                              worker_id: str | None = None, lease_seconds: int = 120):
     """Prepare a durable attempt; provider submission remains a separate explicit step."""
@@ -420,7 +429,7 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
         if existing is not None:
             if existing["job_id"] != job_id:
                 raise ValueError("Provider idempotency key is already bound to another job")
-            return dict(existing), False
+            return serialize_attempt(existing), False
         active = conn.execute(
             select(execution_attempts).where(
                 execution_attempts.c.job_id == job_id,
@@ -428,7 +437,7 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
             ).order_by(execution_attempts.c.attempt_number.desc())
         ).mappings().first()
         if active is not None:
-            return dict(active), False
+            return serialize_attempt(active), False
         if job["state"] not in {"queued", "failed"}:
             raise ValueError("Job is not eligible for a new execution attempt")
         last_number = conn.execute(
@@ -462,7 +471,7 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
         if attempt["status"] in {"submitted", "running"}:
             if attempt["provider_execution_id"] != provider_execution_id:
                 raise ValueError("Attempt already references a different provider execution")
-            return dict(attempt)
+            return serialize_attempt(attempt)
         if attempt["status"] not in {"prepared", "unknown"}:
             raise ValueError("Only a prepared or unknown attempt can be reconciled")
         conn.execute(
@@ -478,7 +487,7 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
                 updated_at=timestamp,
             )
         )
-        return dict(conn.execute(
+        return serialize_attempt(conn.execute(
             select(execution_attempts).where(execution_attempts.c.id == attempt_id)
         ).mappings().one())
 
@@ -520,7 +529,9 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
     timestamp = now_iso()
     with connect() as conn:
         attempt = conn.execute(
-            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+            select(execution_attempts).where(
+                execution_attempts.c.id == attempt_id
+            ).with_for_update()
         ).mappings().first()
         if attempt is None:
             return None
@@ -559,8 +570,5 @@ def list_execution_attempts(job_id: str):
         ).mappings().all()
     items = []
     for row in rows:
-        item = dict(row)
-        raw_result = item.pop("result_json", None)
-        item["result"] = json.loads(raw_result) if raw_result else None
-        items.append(item)
+        items.append(serialize_attempt(row))
     return items
