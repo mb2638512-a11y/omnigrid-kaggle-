@@ -21,6 +21,9 @@ class FakeS3:
         self.downloads.append((bucket, key, path))
         Path(path).write_bytes(b"abc")
 
+    def generate_presigned_url(self, operation, Params, ExpiresIn):
+        return f"https://signed.example/{Params['Bucket']}/{Params['Key']}?ttl={ExpiresIn}"
+
 
 def test_upload_file_and_directory_to_configured_bucket(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
@@ -99,3 +102,15 @@ def test_default_s3_client_uses_path_style_for_minio(monkeypatch):
     store = S3ArtifactStore()
     assert store.client is client
     assert captured["config"].s3["addressing_style"] == "path"
+
+
+def test_checkpoint_download_url_is_short_lived_and_bucket_scoped(monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(settings, "artifact_max_file_bytes", 10)
+    store = S3ArtifactStore(FakeS3())
+    url = store.presign_download(
+        "s3://omnigrid-artifacts/checkpoints/model.bin", expires_in=9000
+    )
+    assert url.endswith("ttl=3600")
+    with pytest.raises(ValueError, match="configured S3 bucket"):
+        store.presign_download("s3://other-bucket/checkpoints/model.bin")
