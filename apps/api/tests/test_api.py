@@ -13,7 +13,7 @@ def test_kaggle_status_is_honest_about_unverified_capabilities():
     assert response.status_code == 200
     body = response.json()
     assert body["provider"] == "kaggle"
-    assert body["capabilities"]["quota"] == "not_verified"
+    assert body["capabilities"]["quota"] == "queryable_via_official_cli_not_checked"
     assert body["capabilities"]["interactive_session_start_stop"] == "not_exposed_by_verified_cli_contract"
 
 def test_kernel_reference_validation():
