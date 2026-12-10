@@ -2,12 +2,21 @@
 
 ## Current implementation
 
-- FastAPI application with a lifespan-managed SQLite audit database.
+- FastAPI application with a SQLAlchemy database layer supporting PostgreSQL (production-shaped deployments) and SQLite (local tests/development).
+- Docker Compose starts PostgreSQL 16 and waits for its health check before starting the API.
 - Server-side Kaggle CLI adapter using subprocess argument arrays (never shell interpolation).
 - Credential detection for current `KAGGLE_API_TOKEN`, legacy username/key, and local CLI credential files.
 - Read-only diagnostics, own-kernel listing, kernel status, kernel logs, and audit history.
 - Command timeouts and bounded output capture.
 - CORS allow-list configured by `CORS_ORIGINS`.
+
+## Database and migrations
+
+Set `DATABASE_URL` to a SQLAlchemy URL. Docker Compose configures PostgreSQL using the `POSTGRES_*` variables. The API uses the `postgresql+psycopg` driver. If `DATABASE_URL` is omitted, the API uses the SQLite `DATABASE_PATH` for local development and tests.
+
+The current startup schema uses idempotent `CREATE TABLE IF NOT EXISTS` statements. This is an initial bootstrap, **not yet a versioned migration system**. Alembic migrations, connection-pool tuning, backup/restore procedures, transactional outbox, and distributed scheduler leases remain required before a multi-instance production rollout. Do not assume an existing SQLite database is automatically migrated to PostgreSQL; export/import is a separate controlled migration task.
+
+The job intake uses a unique idempotency-key constraint and an atomic conflict-safe insert, so concurrent identical submissions converge on one stored job record. This prevents duplicate intake, not duplicate provider execution.
 
 ## Verified Kaggle interface
 
@@ -20,15 +29,18 @@ The CLI's current authentication methods include OAuth, `KAGGLE_API_TOKEN`, the 
 - Quota is reported as unknown until a stable machine-readable interface is confirmed and tested.
 - The CLI documents notebook/kernel operations, not a generic always-on interactive session start/stop API. OMNIGRID does not claim to control interactive browser sessions.
 - Kaggle sessions are temporary and quota-limited; no 24/7 availability promise is made.
-- SQLite is suitable for local single-instance development. Multi-instance production requires PostgreSQL and a durable queue.
+- PostgreSQL is now the Docker Compose default, but production migrations, backups, pool sizing, outbox, and scheduler leases are not complete.
 - The current API is a development foundation. Do not expose it publicly until user authentication, CSRF policy (if cookie auth is added), rate limits, and deployment secrets are configured.
 
 ## Local setup
 
 1. Copy `.env.example` to `.env`.
-2. Add `KAGGLE_API_TOKEN` on the API host, or configure Kaggle OAuth/access-token file.
-3. Run `docker compose up --build`.
-4. Open `http://localhost:3000` and API docs at `http://localhost:8000/docs`.
-5. Verify `GET /health`, then `GET /api/v1/kaggle/status`, then explicitly run `POST /api/v1/kaggle/diagnostics`.
+2. For local Docker Compose, change `POSTGRES_PASSWORD` from its development fallback to a strong local secret.
+3. Add `KAGGLE_API_TOKEN` on the API host, or configure Kaggle OAuth/access-token file.
+4. Run `docker compose up --build`.
+5. Open `http://localhost:3000` and API docs at `http://localhost:8000/docs`.
+6. Verify `GET /health`, then `GET /api/v1/kaggle/status`, then explicitly run `POST /api/v1/kaggle/diagnostics`.
+
+For tests outside Docker, leave `DATABASE_URL` unset to use temporary SQLite databases.
 
 Never paste a token into chat or a browser form.
