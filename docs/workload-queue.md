@@ -52,6 +52,18 @@ Scheduler coordination primitives are implemented:
 
 CI runs the PostgreSQL migration test before tests that create tables, then exercises API, outbox, and scheduler lease behavior. SQLite migration smoke tests remain included.
 
+## Read-only placement preview
+
+`GET /api/v1/scheduler/preview` evaluates queued jobs against currently verified provider capacity. It is deliberately fail-closed: with no provider capacity/quota snapshots configured, every queued job is returned as `blocked` with reason `no_verified_capacity`. It never submits work.
+
+The pure placement policy requires:
+- A matching, available capacity offer with all requested CPU/memory/accelerator-memory minimums met.
+- A verified quota snapshot with enough available hours for the job's finite runtime.
+- An explicit hourly cost quote; a positive estimated cost also requires a job cost cap that covers it.
+- Unknown quota, unknown price, missing runtime bounds, and insufficient capacity never qualify.
+
+The preview is planning only. A future scheduler must revalidate snapshots immediately before provider submission and use provider idempotency plus durable execution attempts.
+
 ## Deliberate limitations
 
 - Outbox and lease primitives are infrastructure only; no background dispatcher is enabled yet.
