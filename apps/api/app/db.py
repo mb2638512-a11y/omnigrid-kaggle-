@@ -220,6 +220,23 @@ def acquire_scheduler_lease(lease_name: str, holder_id: str, ttl_seconds: int = 
         return conn.execute(statement).first() is not None
 
 
+
+def renew_scheduler_lease(lease_name: str, holder_id: str, ttl_seconds: int = 120) -> bool:
+    """Renew only a live lease owned by this worker; expired leases must be reacquired."""
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    expires = (now + timedelta(seconds=max(1, min(ttl_seconds, 3600)))).isoformat()
+    with connect() as conn:
+        result = conn.execute(
+            update(scheduler_leases).where(
+                scheduler_leases.c.lease_name == lease_name,
+                scheduler_leases.c.holder_id == holder_id,
+                scheduler_leases.c.expires_at > now_text,
+            ).values(expires_at=expires, updated_at=now_text)
+        )
+    return result.rowcount == 1
+
+
 def release_scheduler_lease(lease_name: str, holder_id: str) -> bool:
     with connect() as conn:
         result = conn.execute(
