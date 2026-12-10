@@ -1,14 +1,30 @@
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omnigrid}
+      POSTGRES_USER: ${POSTGRES_USER:-omnigrid}
+      # Development fallback only. Set a strong POSTGRES_PASSWORD in deployment secrets.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only-change-me}
+    volumes:
+      - omnigrid-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omnigrid} -d ${POSTGRES_DB:-omnigrid}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
   api:
     build: ./apps/api
     env_file:
       - .env
     environment:
-      DATABASE_PATH: /app/data/omnigrid.sqlite3
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-omnigrid}:${POSTGRES_PASSWORD:-local-dev-only-change-me}@db:5432/${POSTGRES_DB:-omnigrid}
     ports:
       - "8000:8000"
-    volumes:
-      - omnigrid-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
   web:
     image: node:22-alpine
@@ -26,5 +42,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  omnigrid-data:
+  omnigrid-postgres:
   web-node-modules:
