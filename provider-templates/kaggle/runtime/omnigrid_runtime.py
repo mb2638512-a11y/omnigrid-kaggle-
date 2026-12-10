@@ -31,7 +31,7 @@ class OmniGridRuntime:
         self.context = json.loads(self.context_path.read_text(encoding="utf-8"))
         self.started_monotonic = time.monotonic()
         self.max_runtime_seconds = max(60, int(self.context.get("max_runtime_minutes") or 1) * 60)
-        self.safety_margin_seconds = min(600, max(120, int(self.max_runtime_seconds * 0.08)))
+        self.safety_margin_seconds = min(600, max(30, int(self.max_runtime_seconds * 0.08)))
         self.checkpoint_interval_seconds = max(
             30, min(int(self.context.get("checkpoint_interval_seconds") or 300), 3600)
         )
