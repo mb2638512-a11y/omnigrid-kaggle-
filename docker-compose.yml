@@ -27,6 +27,19 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  worker:
+    build: ./apps/api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://omnigrid:${POSTGRES_PASSWORD:-local-omnigrid-change-me}@db:5432/omnigrid
+      OMNIGRID_WORKER_ID: omnigrid-scheduler-1
+    command: ["python", "-m", "app.worker", "--interval", "10"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     image: node:22-alpine
     working_dir: /workspace
