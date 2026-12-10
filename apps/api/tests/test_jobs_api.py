@@ -1,3 +1,7 @@
+import os
+from uuid import uuid4
+
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.config import settings
@@ -26,8 +30,9 @@ def test_kernel_reference_validation():
 
 
 def test_job_is_durably_queued_and_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "jobs.sqlite3"))
-    from app.db import init_db
+    from app.db import init_db, outbox_events, connect, select
     init_db()
     payload = {"name": "nightly-evaluation", "resource": "gpu",
                "payload": {"artifact_uri": "s3://bucket/model"},
@@ -41,9 +46,14 @@ def test_job_is_durably_queued_and_idempotent(tmp_path, monkeypatch):
     assert first.json()["job"]["state"] == "queued"
     assert first.json()["dispatch_enabled"] is False
     assert client.get("/api/v1/jobs").json()["queue"]["queued"] == 1
+    with connect() as conn:
+        events = conn.execute(select(outbox_events)).mappings().all()
+    assert len(events) == 1
+    assert events[0]["event_type"] == "job.accepted"
 
 
 def test_job_idempotency_key_cannot_be_reused_for_different_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "jobs-conflict.sqlite3"))
     from app.db import init_db
     init_db()
@@ -55,6 +65,7 @@ def test_job_idempotency_key_cannot_be_reused_for_different_job(tmp_path, monkey
 
 
 def test_queued_job_can_be_cancelled(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "jobs-cancel.sqlite3"))
     from app.db import init_db
     init_db()
@@ -64,3 +75,25 @@ def test_queued_job_can_be_cancelled(tmp_path, monkeypatch):
     cancelled = client.post(f"/api/v1/jobs/{job_id}/cancel")
     assert cancelled.status_code == 200
     assert cancelled.json()["job"]["state"] == "cancelled"
+
+
+def test_postgres_job_and_outbox_are_transactional(monkeypatch):
+    database_url = os.getenv("OMNIGRID_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("PostgreSQL integration URL is not configured")
+    monkeypatch.setattr(settings, "database_url", database_url)
+    from app.db import init_db, create_job, connect, outbox_events, select
+    init_db()
+    job_id = str(uuid4())
+    job, created = create_job({
+        "id": job_id, "idempotency_key": f"postgres-test-{job_id}",
+        "name": "postgres-integration", "resource": "cpu",
+        "payload": {"test": True}, "created_at": "2026-12-11T00:00:00+00:00",
+    })
+    assert created is True
+    assert job["id"] == job_id
+    with connect() as conn:
+        events = conn.execute(
+            select(outbox_events).where(outbox_events.c.aggregate_id == job_id)
+        ).mappings().all()
+    assert len(events) == 1
