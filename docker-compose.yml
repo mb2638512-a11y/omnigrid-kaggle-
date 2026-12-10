@@ -40,6 +40,35 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-change-me}
     restart: "no"
 
+  # Optional persistent supervisor LLM. Not used as a Kaggle worker.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes:
+      - omnigrid-ollama:/root/.ollama
+    expose:
+      - "11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  ollama-model-init:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OMNIGRID_LLM_MODEL: ${OMNIGRID_LLM_MODEL:-qwen2.5:1.5b}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull \"$OMNIGRID_LLM_MODEL\""]
+    restart: "no"
+
   api:
     build: ./apps/api
     env_file:
@@ -104,3 +133,4 @@ volumes:
   omnigrid-postgres:
   omnigrid-artifacts:
   web-node-modules:
+  omnigrid-ollama:
