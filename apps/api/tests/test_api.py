@@ -19,3 +19,23 @@ def test_kaggle_status_is_honest_about_unverified_capabilities():
 def test_kernel_reference_validation():
     response = client.get("/api/v1/kaggle/kernels/not-valid/status/extra")
     assert response.status_code in (404, 422)
+
+
+def test_production_api_requires_bearer_token(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "api_access_token", "test-only-secret")
+    denied = client.get("/api/v1/kaggle/status")
+    assert denied.status_code == 401
+    allowed = client.get("/api/v1/kaggle/status",
+        headers={"Authorization": "Bearer test-only-secret"})
+    assert allowed.status_code == 200
+
+
+def test_production_api_fails_closed_without_configured_token(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "api_access_token", None)
+    response = client.get("/api/v1/kaggle/status",
+        headers={"Authorization": "Bearer anything"})
+    assert response.status_code == 503
