@@ -483,6 +483,35 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
         ).mappings().one())
 
 
+def mark_execution_attempt_running(attempt_id: str):
+    timestamp = now_iso()
+    with connect() as conn:
+        attempt = conn.execute(
+            select(execution_attempts).where(
+                execution_attempts.c.id == attempt_id
+            ).with_for_update()
+        ).mappings().first()
+        if attempt is None:
+            return None
+        if attempt["status"] in {"succeeded", "failed", "cancelled"}:
+            return dict(attempt)
+        conn.execute(
+            update(execution_attempts).where(
+                execution_attempts.c.id == attempt_id,
+                execution_attempts.c.status.in_(("submitted", "running")),
+            ).values(status="running", updated_at=timestamp)
+        )
+        conn.execute(
+            update(jobs).where(jobs.c.id == attempt["job_id"]).values(
+                state="running", status_message="Provider reports execution running.",
+                updated_at=timestamp,
+            )
+        )
+        return dict(conn.execute(
+            select(execution_attempts).where(execution_attempts.c.id == attempt_id)
+        ).mappings().one())
+
+
 def finish_execution_attempt(attempt_id: str, status: str, error_message: str | None = None,
                              result: dict | None = None):
     """Persist a terminal provider result and synchronize the parent job state."""
