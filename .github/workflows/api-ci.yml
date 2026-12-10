@@ -51,7 +51,7 @@ jobs:
       - name: Create isolated PostgreSQL database for outbox integration
         run: PGPASSWORD=test-password psql -h localhost -U omnigrid -d omnigrid_test -c "CREATE DATABASE omnigrid_outbox_test;"
       - name: Test PostgreSQL migrations, transactional outbox, scheduler and API
-        run: pytest -q tests/test_postgres.py tests/test_api.py tests/test_jobs_api.py tests/test_scheduler.py
+        run: pytest -q
 
   web:
     runs-on: ubuntu-latest
