@@ -66,6 +66,11 @@ def test_attempt_lifecycle_is_idempotent_and_updates_job_atomically(tmp_path, mo
     # Replaying the same terminal result is safe; changing it is rejected.
     replay = finish_execution_attempt(attempt["id"], "succeeded")
     assert replay["status"] == "succeeded"
+    updated_result = finish_execution_attempt(
+        attempt["id"], "succeeded",
+        result={"artifacts": ["s3://omnigrid-artifacts/output.txt"], "artifact_collection_complete": True},
+    )
+    assert updated_result["result"]["artifact_collection_complete"] is True
     with pytest.raises(ValueError):
         finish_execution_attempt(attempt["id"], "failed")
 
