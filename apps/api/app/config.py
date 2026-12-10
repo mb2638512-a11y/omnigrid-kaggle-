@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     kaggle_command_timeout_seconds: int = 45
     kaggle_dispatch_enabled: bool = Field(default=False, validation_alias="OMNIGRID_KAGGLE_DISPATCH_ENABLED")
     kaggle_auto_dispatch_enabled: bool = Field(default=False, validation_alias="OMNIGRID_KAGGLE_AUTO_DISPATCH_ENABLED")
+    kaggle_cpu_template_id: str | None = Field(default=None, validation_alias="KAGGLE_CPU_TEMPLATE_ID")
     kaggle_gpu_template_id: str | None = Field(default=None, validation_alias="KAGGLE_GPU_TEMPLATE_ID")
     kaggle_tpu_template_id: str | None = Field(default=None, validation_alias="KAGGLE_TPU_TEMPLATE_ID")
     kaggle_checkpointing_enabled: bool = Field(default=False, validation_alias="OMNIGRID_KAGGLE_CHECKPOINTING_ENABLED")
