@@ -7,14 +7,14 @@ from alembic import command
 from alembic.config import Config
 
 from app.config import settings
-from app.db import audit, create_job, get_job, queue_summary
+from app.db import audit, create_job, get_job, queue_summary, connect, outbox_events, select
 
 
 @pytest.mark.skipif(
     not os.getenv("OMNIGRID_TEST_DATABASE_URL"),
     reason="PostgreSQL integration URL is not configured",
 )
-def test_postgres_migrations_persistence_and_idempotency(monkeypatch):
+def test_postgres_migrations_persistence_outbox_and_idempotency(monkeypatch):
     database_url = os.environ["OMNIGRID_TEST_DATABASE_URL"]
     monkeypatch.setattr(settings, "database_url", database_url)
 
@@ -44,6 +44,13 @@ def test_postgres_migrations_persistence_and_idempotency(monkeypatch):
     assert duplicate_created is False
     assert first["id"] == second["id"]
     assert get_job(first["id"])["payload"] == request["payload"]
+
+    with connect() as conn:
+        events = conn.execute(
+            select(outbox_events).where(outbox_events.c.aggregate_id == first["id"])
+        ).mappings().all()
+    assert len(events) == 1
+    assert events[0]["event_type"] == "job.accepted"
 
     audit("test.postgres.integration", first["id"], {"verified": True})
     assert queue_summary()["queued"] >= 1
