@@ -78,7 +78,7 @@ def test_queued_job_can_be_cancelled(tmp_path, monkeypatch):
 
 
 def test_postgres_job_and_outbox_are_transactional(monkeypatch):
-    database_url = os.getenv("OMNIGRID_TEST_DATABASE_URL")
+    database_url = os.getenv("OMNIGRID_OUTBOX_TEST_DATABASE_URL")
     if not database_url:
         pytest.skip("PostgreSQL integration URL is not configured")
     monkeypatch.setattr(settings, "database_url", database_url)
