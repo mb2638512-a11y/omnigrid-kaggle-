@@ -16,12 +16,14 @@ class S3ArtifactStore:
             if not settings.artifact_s3_access_key or not settings.artifact_s3_secret_key:
                 raise RuntimeError("Artifact object-store credentials are not configured")
             import boto3
+            from botocore.config import Config
             self.client = boto3.client(
                 "s3",
                 endpoint_url=settings.artifact_s3_endpoint_url,
                 aws_access_key_id=settings.artifact_s3_access_key,
                 aws_secret_access_key=settings.artifact_s3_secret_key,
                 region_name=settings.artifact_s3_region,
+                config=Config(s3={"addressing_style": "path"}),
             )
         self.bucket = settings.artifact_s3_bucket
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket):
