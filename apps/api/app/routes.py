@@ -390,6 +390,7 @@ async def refresh_job_attempt(job_id: str, attempt_id: str):
             remaining = int(result_data.get("remaining_runtime_minutes") or 0)
             if control.get("status") == "checkpointed" and remaining > 0:
                 if (settings.kaggle_checkpointing_enabled
+                        and control.get("job_id") == job_id
                         and control.get("checkpoint_uri") == result_data.get("checkpoint_uri")):
                     attempt = finish_execution_attempt(
                         attempt_id, "succeeded", result=result_data,
