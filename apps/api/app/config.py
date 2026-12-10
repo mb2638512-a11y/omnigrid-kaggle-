@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     kaggle_max_cpu_gpu_minutes: int = Field(default=720, validation_alias="KAGGLE_MAX_CPU_GPU_MINUTES")
     kaggle_max_tpu_minutes: int = Field(default=540, validation_alias="KAGGLE_MAX_TPU_MINUTES")
     artifact_s3_endpoint_url: str | None = Field(default=None, validation_alias="OMNIGRID_ARTIFACT_ENDPOINT_URL")
+    artifact_public_endpoint_url: str | None = Field(default=None, validation_alias="OMNIGRID_ARTIFACT_PUBLIC_ENDPOINT_URL")
     artifact_s3_access_key: str | None = Field(default=None, validation_alias="OMNIGRID_ARTIFACT_ACCESS_KEY")
     artifact_s3_secret_key: str | None = Field(default=None, validation_alias="OMNIGRID_ARTIFACT_SECRET_KEY")
     artifact_s3_bucket: str = Field(default="omnigrid-artifacts", validation_alias="OMNIGRID_ARTIFACT_BUCKET")
