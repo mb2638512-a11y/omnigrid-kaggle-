@@ -160,6 +160,12 @@ class KaggleKernelProvider:
         )
         return temp, kernel_ref, workdir
 
+    def validate_workload(self, workload: WorkloadRequest):
+        """Validate template, checkpoint access and job context without contacting Kaggle."""
+        temp, _, _ = self._prepare_template(workload)
+        temp.cleanup()
+        return True
+
     async def submit(self, workload: WorkloadRequest):
         if not settings.kaggle_dispatch_enabled:
             raise RuntimeError("Kaggle dispatch is disabled by server configuration")
