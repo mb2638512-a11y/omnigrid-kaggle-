@@ -13,7 +13,7 @@ def upgrade():
     op.create_table(
         "execution_attempts",
         sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("job_id", sa.String(36), nullable=False),
+        sa.Column("job_id", sa.Text(), nullable=False),
         sa.Column("attempt_number", sa.Integer(), nullable=False),
         sa.Column("provider", sa.String(80), nullable=False),
         sa.Column("provider_idempotency_key", sa.String(160), nullable=False),
