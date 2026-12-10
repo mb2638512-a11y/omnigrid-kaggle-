@@ -9,10 +9,18 @@ Endpoints:
 - GET /api/v1/jobs — list jobs and queue counts.
 - GET /api/v1/jobs/{job_id} — retrieve a job.
 - GET /api/v1/jobs/{job_id}/attempts — inspect durable execution attempts.
+- POST /api/v1/jobs/{job_id}/dispatch — operator-triggered Kaggle submission, disabled by default.
+- POST /api/v1/jobs/{job_id}/attempts/{attempt_id}/refresh — reconcile a submitted attempt with Kaggle status.
 - POST /api/v1/jobs/{job_id}/cancel — cancel only while queued.
 - GET /api/v1/scheduler/preview — read-only fail-closed placement preview.
 - GET /api/v1/scheduler/workers — worker heartbeat and liveness summary.
 - GET /api/v1/kaggle/quota?resource=gpu or tpu — query the current account's weekly accelerator quota.
+
+## Manual dispatch guardrails
+
+Manual dispatch requires the server-side feature flag, valid server-side Kaggle credentials, a configured owner and approved template root, a GPU/TPU job, finite runtime within the configured cap, explicit zero-dollar budget, an approved template_id, and a verified quota snapshot sufficient for the requested runtime. It is an operator action protected by the API access dependency; it is not called by the background scheduler. Unknown quota blocks dispatch.
+
+Submission uses a deterministic provider idempotency key and checks the kernel status before pushing. If the outcome is uncertain, the attempt is retained as unknown so a later retry can reconcile before attempting another push. A refresh endpoint reads provider status and persists running/completed/failed transitions. No automatic cancellation is claimed.
 
 ## Persistence and outbox
 
@@ -22,13 +30,11 @@ Job insertion and its job.accepted outbox event commit in one transaction. Outbo
 
 ## Execution attempt ledger
 
-Attempts are prepared separately from submission. Each attempt has a job-scoped attempt number, provider, provider idempotency key, worker ID, lease expiry, provider execution reference, status, error and result fields. Provider idempotency keys are unique per provider. Provider acceptance moves the attempt to submitted and the job to running in one transaction. Terminal results update both records atomically. Replaying the same terminal result is safe; changing a terminal outcome is rejected.
-
-The ledger is storage and state-transition infrastructure only. No attempt is currently created by the scheduler because provider dispatch is disabled.
+Attempts are prepared separately from submission. Each attempt has a job-scoped attempt number, provider, provider idempotency key, worker ID, lease expiry, provider execution reference, status, error and result fields. Provider idempotency keys are unique per provider. Provider acceptance moves the attempt to submitted and the job to running in one transaction. Terminal results update both records atomically. Replaying the same terminal result is safe; changing a terminal outcome is rejected. A job can have at most one active prepared/submitted/running/unknown attempt.
 
 ## Scheduler and worker
 
-The Compose worker starts after the API health check (which is reached only after migrations). It polls every 10 seconds, uses unique worker IDs, sends heartbeats, acquires and renews a database-backed scheduler lease, and reconciles accepted outbox events. It leaves jobs queued when no verified provider capacity exists.
+The Compose worker starts after the API health check (which is reached only after migrations). It polls every 10 seconds, uses unique worker IDs, sends heartbeats, acquires and renews a database-backed scheduler lease, and reconciles accepted outbox events. It leaves jobs queued when no verified provider capacity exists. Manual dispatch is separate from this worker.
 
 The worker registry reports online, stale (heartbeat older than 30 seconds), and offline workers. Graceful shutdown marks the worker offline. Hard crashes become stale.
 
@@ -36,13 +42,12 @@ The worker registry reports online, stale (heartbeat older than 30 seconds), and
 
 A separate adapter queries the official top-level Kaggle quota command with JSON output. GPU/TPU snapshots become verified only when resource, used, remaining, total, and refresh data parse correctly. Missing entries, auth errors, CLI errors, and unsupported output remain unknown. A quota snapshot is not a live capacity offer; the scheduler does not infer that a GPU/TPU is immediately available.
 
-The kernel adapter is implemented against the official CLI for pre-approved server-side templates. It uses kernels push, kernels status, and kernels logs; dispatch is disabled by default and not wired to the scheduler. It refuses arbitrary user source, requires a finite runtime, creates private kernel references, and reconciles a prior kernel status before pushing again with the same idempotency key.
-
-Output download is not yet connected to durable object storage. The CLI exposes kernel deletion but no safe run-stop command, so deletion is not treated as cancellation.
+The kernel adapter uses the official CLI for pre-approved server-side templates. It creates private per-attempt kernel references and reconciles a prior status before pushing again with the same idempotency key. Output download is not yet connected to durable object storage. The CLI exposes kernel deletion but no safe run-stop command, so deletion is not treated as cancellation.
 
 ## Deliberate limitations
 
-- dispatch_enabled remains false in the scheduler.
+- Automatic scheduler dispatch remains disabled.
+- Manual dispatch is disabled by default and requires explicit server-side opt-in.
 - No verified live capacity/availability source.
 - No durable object storage for output/checkpoints.
 - No worker execution fencing or checkpoint/restore/traffic cutover.
@@ -51,4 +56,4 @@ Output download is not yet connected to durable object storage. The CLI exposes 
 
 ## Next milestone
 
-Verify the real Kaggle account's quota output and a controlled template run, then wire dispatch only after output persistence, reconciliation, and recovery are tested.
+Run one controlled template against the actual connected Kaggle account, verify output retrieval and status transitions, then add durable object storage and recovery before enabling any automatic dispatch.
