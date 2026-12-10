@@ -1,8 +1,10 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "OMNIGRID Kaggle API"
-    environment: str = "development"
+    environment: str = Field(default="development", validation_alias="OMNIGRID_ENV")
+    api_access_token: str | None = Field(default=None, validation_alias="OMNIGRID_API_ACCESS_TOKEN")
     database_path: str = "./data/omnigrid.sqlite3"
     kaggle_cli_path: str = "kaggle"
     kaggle_command_timeout_seconds: int = 45
