@@ -13,14 +13,19 @@ from app.providers.kaggle import KaggleKernelProvider
 class FakeKaggleCLI:
     executable = "/usr/bin/kaggle"
 
-    def __init__(self):
+    def __init__(self, missing_before_push=False):
         self.calls = []
+        self.missing_before_push = missing_before_push
+        self.checked_missing = False
 
     def configured(self):
         return True
 
     async def run(self, args, timeout=None):
         self.calls.append((args, timeout))
+        if args[:2] == ["kernels", "status"] and self.missing_before_push and not self.checked_missing:
+            self.checked_missing = True
+            return CommandResult(False, 1, "", "404 Not Found")
         if args[:2] == ["kernels", "push"]:
             folder = Path(args[args.index("--path") + 1])
             metadata = json.loads((folder / "kernel-metadata.json").read_text())
@@ -67,12 +72,12 @@ def prepare_settings(monkeypatch, tmp_path):
 
 def test_kaggle_submit_uses_only_private_preapproved_template(monkeypatch, tmp_path):
     prepare_settings(monkeypatch, tmp_path)
-    client = FakeKaggleCLI()
+    client = FakeKaggleCLI(missing_before_push=True)
     provider = KaggleKernelProvider(client)
     ref = asyncio.run(provider.submit(workload()))
     assert ref.provider == "kaggle"
-    assert ref.execution_id == "test-owner/omnigrid-12345678123456781234"
-    args, timeout = client.calls[0]
+    assert ref.execution_id.startswith("test-owner/omnigrid-12345678-")
+    args, timeout = client.calls[1]
     assert args[:3] == ["kernels", "push", "--path"]
     assert "--timeout" in args
     assert timeout == settings.kaggle_command_timeout_seconds
@@ -100,3 +105,12 @@ def test_kaggle_status_and_logs_use_official_cli(monkeypatch):
     assert status.state == "running"
     assert logs == "training started"
     assert asyncio.run(provider.cancel("test-owner/example-kernel")) is False
+
+
+def test_kaggle_submit_reconciles_existing_kernel_without_duplicate_push(monkeypatch, tmp_path):
+    prepare_settings(monkeypatch, tmp_path)
+    client = FakeKaggleCLI()
+    ref = asyncio.run(KaggleKernelProvider(client).submit(workload()))
+    assert ref.execution_id.startswith("test-owner/omnigrid-")
+    assert len(client.calls) == 1
+    assert client.calls[0][0][:2] == ["kernels", "status"]
