@@ -242,7 +242,17 @@ class KaggleKernelProvider:
             # push a second version for the same provider idempotency key.
             prior = await self.client.run(["kernels", "status", kernel_ref])
             if prior.ok:
-                return ExecutionRef(self.name, kernel_ref, datetime.now(timezone.utc))
+                context = json.loads((workdir / "omnigrid-job.json").read_text(encoding="utf-8"))
+                return ExecutionRef(
+                    self.name, kernel_ref, datetime.now(timezone.utc),
+                    metadata={
+                        "checkpoint_uri": context.get("checkpoint_uri"),
+                        "session_runtime_minutes": workload.max_runtime_minutes,
+                        "total_runtime_minutes": context.get("total_runtime_minutes"),
+                        "remaining_runtime_minutes": context.get("remaining_runtime_minutes"),
+                        "checkpointing_enabled": context.get("checkpointing_enabled", False),
+                    },
+                )
             prior_error = (prior.stderr or prior.stdout).lower()
             if not any(marker in prior_error for marker in ("not found", "404", "does not exist")):
                 raise RuntimeError("Unable to reconcile prior Kaggle submission; refusing duplicate push.")
