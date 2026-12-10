@@ -55,13 +55,33 @@ class JobSubmission(BaseModel):
 
 @router.get("/kaggle/status")
 async def kaggle_status():
-    installed=bool(cli.executable)
-    return {"provider":"kaggle","cli_installed":installed,"credentials_configured":cli.configured(),
-      "connection":"not_checked","capabilities":{"authentication":"not_checked",
-      "kernel_list":"available" if installed else "unavailable","kernel_status":"cli_supported" if installed else "unavailable",
-      "kernel_logs":"cli_supported" if installed else "unavailable","kernel_push":"supported_but_not_enabled",
-      "quota":"queryable_via_official_cli_not_checked","interactive_session_start_stop":"not_exposed_by_verified_cli_contract"},
-      "message":"Run diagnostics to verify authentication. Quota and interactive session controls are not assumed."}
+    installed = bool(cli.executable)
+    auto_dispatch = bool(
+        settings.kaggle_dispatch_enabled and settings.kaggle_auto_dispatch_enabled
+    )
+    templates = {
+        "gpu": bool(settings.kaggle_gpu_template_id and settings.kaggle_gpu_accelerator),
+        "tpu": bool(settings.kaggle_tpu_template_id and settings.kaggle_tpu_accelerator),
+    }
+    return {
+        "provider": "kaggle",
+        "cli_installed": installed,
+        "credentials_configured": cli.configured(),
+        "connection": "not_checked",
+        "auto_dispatch_enabled": auto_dispatch,
+        "approved_templates_configured": templates,
+        "capabilities": {
+            "authentication": "not_checked",
+            "kernel_list": "available" if installed else "unavailable",
+            "kernel_status": "cli_supported" if installed else "unavailable",
+            "kernel_logs": "cli_supported" if installed else "unavailable",
+            "kernel_push": "enabled_by_server_configuration" if settings.kaggle_dispatch_enabled else "disabled_by_server_configuration",
+            "automatic_scheduler": "enabled" if auto_dispatch else "disabled",
+            "quota": "queryable_via_official_cli_not_checked",
+            "interactive_session_start_stop": "not_exposed_by_verified_cli_contract",
+        },
+        "message": "Kaggle dispatch is opt-in. Automatic GPU/TPU dispatch additionally requires verified quota, approved templates, a zero-dollar budget and a session-bounded runtime.",
+    }
 
 
 @router.get("/kaggle/quota")
@@ -381,5 +401,7 @@ async def scheduler_workers():
         "online": sum(1 for item in items if item["health"] == "online"),
         "stale": sum(1 for item in items if item["health"] == "stale"),
         "offline": sum(1 for item in items if item["health"] == "offline"),
-        "dispatch_enabled": False,
+        "dispatch_enabled": bool(
+            settings.kaggle_dispatch_enabled and settings.kaggle_auto_dispatch_enabled
+        ),
     }
