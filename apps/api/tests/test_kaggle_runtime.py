@@ -111,6 +111,7 @@ def test_runtime_marks_checkpointed_continuation_and_completion(tmp_path, monkey
     ))
     context = {
         "job_id": "job-2", "max_runtime_minutes": 720,
+        "total_runtime_minutes": 1440, "remaining_runtime_minutes": 1440,
         "checkpointing_enabled": True, "checkpoint_max_file_bytes": 100,
         "checkpoint_upload": {
             "url": "https://signed.example/upload", "fields": {},
