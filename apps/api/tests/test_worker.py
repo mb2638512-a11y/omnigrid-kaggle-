@@ -366,3 +366,55 @@ def test_worker_recovers_failed_kaggle_session_from_last_periodic_checkpoint(tmp
     assert attempts[0]["provider_execution_id"] == "test-owner/omnigrid-recovered-session"
     assert attempts[1]["status"] == "failed"
     assert get_job(job_id)["state"] == "running"
+
+
+def test_worker_auto_dispatches_cpu_only_when_official_quota_is_verified(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from app.providers.base import (
+        ExecutionRef, QuotaConfidence, QuotaSnapshot, ResourceKind,
+    )
+
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "cpu-auto-dispatch.sqlite3"))
+    _configure_auto_dispatch(monkeypatch)
+    init_db()
+
+    class FakeProvider:
+        def __init__(self):
+            self.client = SimpleNamespace(executable=True, configured=lambda: True)
+
+        async def read_quota(self, resource):
+            assert resource == ResourceKind.CPU
+            return QuotaSnapshot(
+                provider="kaggle", account_ref="test-owner", resource=resource,
+                limit_hours=30, consumed_hours=2, available_hours=28,
+                window_resets_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+                observed_at=datetime.now(timezone.utc),
+                confidence=QuotaConfidence.VERIFIED, source="test-official-cpu-quota",
+            )
+
+        def validate_workload(self, workload):
+            assert workload.resource == ResourceKind.CPU
+            assert workload.template_id == "approved-cpu"
+            assert workload.max_cost_usd == 0
+            return True
+
+        async def submit(self, workload):
+            return ExecutionRef(
+                "kaggle", "test-owner/omnigrid-cpu-kernel",
+                datetime.now(timezone.utc),
+            )
+
+    monkeypatch.setattr("app.worker.KaggleKernelProvider", FakeProvider)
+    job_id = str(uuid4())
+    create_job({
+        "id": job_id, "idempotency_key": f"cpu-auto-dispatch-{job_id}",
+        "name": "approved-cpu-job", "resource": "cpu",
+        "payload": {}, "max_runtime_minutes": 60, "max_cost_usd": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    result = run_once(holder_id="cpu-auto-dispatch-worker")
+    assert result["dispatch"]["submitted"] == 1
+    assert get_job(job_id)["state"] == "running"
