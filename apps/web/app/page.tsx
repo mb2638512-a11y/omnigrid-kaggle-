@@ -6,26 +6,31 @@ const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 type KaggleStatus = { cli_installed: boolean; credentials_configured: boolean; message?: string };
 type Job = { id: string; name: string; resource: string; state: string; status_message: string; created_at: string };
 type Queue = { queued: number; running: number; completed: number; failed: number };
+type Worker = { worker_id: string; role: string; health: "online" | "stale" | "offline"; last_heartbeat_at: string };
 
 export default function Home() {
   const [status, setStatus] = useState<KaggleStatus | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [queue, setQueue] = useState<Queue>({ queued: 0, running: 0, completed: 0, failed: 0 });
+  const [workers, setWorkers] = useState<Worker[]>([]);
   const [connection, setConnection] = useState<"loading" | "online" | "offline">("loading");
   const [lastUpdated, setLastUpdated] = useState("Not yet checked");
 
   const refresh = useCallback(async () => {
     try {
-      const [providerResponse, jobsResponse] = await Promise.all([
+      const [providerResponse, jobsResponse, workersResponse] = await Promise.all([
         fetch(`${API}/api/v1/kaggle/status`, { cache: "no-store" }),
         fetch(`${API}/api/v1/jobs?limit=8`, { cache: "no-store" }),
+        fetch(`${API}/api/v1/scheduler/workers`, { cache: "no-store" }),
       ]);
-      if (!providerResponse.ok || !jobsResponse.ok) throw new Error("API request failed");
+      if (!providerResponse.ok || !jobsResponse.ok || !workersResponse.ok) throw new Error("API request failed");
       const provider = await providerResponse.json();
       const jobData = await jobsResponse.json();
+      const workerData = await workersResponse.json();
       setStatus(provider);
       setJobs(jobData.items || []);
       setQueue(jobData.queue || { queued: 0, running: 0, completed: 0, failed: 0 });
+      setWorkers(workerData.items || []);
       setConnection("online");
       setLastUpdated(new Date().toLocaleTimeString());
     } catch {
@@ -45,7 +50,7 @@ export default function Home() {
     { label: "PROVIDER CONNECTION", value: connection === "offline" ? "Offline" : providerReady ? "Configured" : "Pending", foot: status?.cli_installed ? "Kaggle CLI installed" : "CLI not verified" },
     { label: "QUEUED WORKLOADS", value: String(queue.queued), foot: "Persisted jobs waiting" },
     { label: "RUNNING WORKLOADS", value: String(queue.running), foot: "No dispatch worker enabled" },
-    { label: "GPU QUOTA", value: "Unknown", foot: "Awaiting verified account data" },
+    { label: "SCHEDULER WORKERS", value: String(workers.filter((worker) => worker.health === "online").length), foot: String(workers.filter((worker) => worker.health === "stale").length) + " stale · " + workers.length + " registered" },
   ];
 
   return (
@@ -70,14 +75,14 @@ export default function Home() {
             <p className="card-desc">{status?.message || "Configure Kaggle credentials on the API host. Never paste tokens into this browser."}</p>
             <div className="actions"><a className="action primary" href="#settings">Setup instructions</a><a className="action" href="https://www.kaggle.com/code" target="_blank" rel="noreferrer">Open Kaggle ↗</a></div>
           </div>
-          <div className="card narrow" id="sessions"><div className="card-title">Worker orchestration</div><div className="big-number">Not enabled</div><p className="card-desc">No live worker is launched yet. Next: verified notebook execution, worker heartbeat, durable artifacts and checkpoint recovery.</p><span className="status">EXECUTION DISABLED</span></div>
+          <div className="card narrow" id="sessions"><div className="card-title">Worker orchestration</div><div className="big-number">{workers.filter((worker) => worker.health === "online").length} online</div><p className="card-desc">Scheduler heartbeat monitoring is active. Provider dispatch remains disabled until Kaggle execution and quota behavior are verified.</p><div className="job-list">{workers.length ? workers.map((worker) => <div className="job-row" key={worker.worker_id}><div><strong>{worker.worker_id}</strong><span>{worker.role.toUpperCase()} · {new Date(worker.last_heartbeat_at).toLocaleTimeString()}</span></div><span className="status">{worker.health.toUpperCase()}</span></div>) : <p className="card-desc">No heartbeat received yet. Start the Compose worker to register it here.</p>}</div><span className="status">DISPATCH DISABLED</span></div>
         </section>
         <div className="section-head" id="jobs"><h2>Durable workload queue</h2><span className="pill">{jobs.length} RECENT JOBS</span></div>
         <div className="grid queue-stats"><div className="card queue-stat"><span>Queued</span><strong>{queue.queued}</strong></div><div className="card queue-stat"><span>Running</span><strong>{queue.running}</strong></div><div className="card queue-stat"><span>Completed</span><strong>{queue.completed}</strong></div><div className="card queue-stat"><span>Failed</span><strong>{queue.failed}</strong></div></div>
         <div className="card jobs-card">{jobs.length ? <div className="job-list">{jobs.map((job) => <div className="job-row" key={job.id}><div><strong>{job.name}</strong><span>{job.resource.toUpperCase()} · {new Date(job.created_at).toLocaleString()}</span><small>{job.status_message}</small></div><span className="status">{job.state.toUpperCase()}</span></div>)}</div> : <><div className="card-title">No workloads submitted yet</div><p className="card-desc">The API supports durable job intake, idempotency keys, queue inspection and cancellation before dispatch. Jobs remain queued until a real provider adapter and scheduler are enabled.</p></>}</div>
         <div className="section-head" id="settings"><h2>Operations & security</h2></div>
         <div className="card"><div className="card-title">Server-side credentials only</div><p className="card-desc">Set Kaggle credentials in the API host's secret environment. Public multi-user authentication is not implemented yet. Do not expose this API publicly until authentication, tenant isolation, rate limits and secret management are in place.</p></div>
-        <p className="footer">Last API refresh: {lastUpdated}. Queue persistence is enabled; provider dispatch, quota reading and production authentication are not yet enabled.</p>
+        <p className="footer">Last API refresh: {lastUpdated}. Queue persistence and scheduler heartbeat monitoring are enabled; Kaggle dispatch, quota reading and production authentication are not yet enabled.</p>
       </main>
     </div>
   );
