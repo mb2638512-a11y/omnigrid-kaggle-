@@ -1,0 +1,102 @@
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from app.config import settings
+from app.kaggle_cli import CommandResult
+from app.providers.base import ResourceKind, WorkloadRequest
+from app.providers.kaggle import KaggleKernelProvider
+
+
+class FakeKaggleCLI:
+    executable = "/usr/bin/kaggle"
+
+    def __init__(self):
+        self.calls = []
+
+    def configured(self):
+        return True
+
+    async def run(self, args, timeout=None):
+        self.calls.append((args, timeout))
+        if args[:2] == ["kernels", "push"]:
+            folder = Path(args[args.index("--path") + 1])
+            metadata = json.loads((folder / "kernel-metadata.json").read_text())
+            assert metadata["is_private"] is True
+            assert metadata["id"].startswith("test-owner/omnigrid-")
+            assert (folder / metadata["code_file"]).is_file()
+            return CommandResult(True, 0, "pushed", "")
+        if args[:2] == ["kernels", "status"]:
+            return CommandResult(True, 0, "Kernel is currently running", "")
+        if args[:2] == ["kernels", "logs"]:
+            return CommandResult(True, 0, "training started", "")
+        return CommandResult(False, 1, "", "unsupported")
+
+
+def workload(template_id="approved-cpu"):
+    return WorkloadRequest(
+        job_id="12345678-1234-5678-1234-567812345678",
+        resource=ResourceKind.CPU,
+        max_runtime_minutes=30,
+        max_cost_usd=0,
+        idempotency_key="attempt-unique-key",
+        template_id=template_id,
+    )
+
+
+def prepare_settings(monkeypatch, tmp_path):
+    template_root = tmp_path / "templates"
+    template = template_root / "approved-cpu"
+    template.mkdir(parents=True)
+    (template / "kernel.py").write_text("print('approved template')\n")
+    (template / "kernel-metadata.json").write_text(json.dumps({
+        "id": "old-owner/old-kernel",
+        "title": "Approved CPU Template",
+        "code_file": "kernel.py",
+        "language": "python",
+        "kernel_type": "script",
+        "is_private": False,
+    }))
+    monkeypatch.setattr(settings, "kaggle_dispatch_enabled", True)
+    monkeypatch.setattr(settings, "kaggle_kernel_template_root", str(template_root))
+    monkeypatch.setattr(settings, "kaggle_kernel_owner", "test-owner")
+    monkeypatch.setattr(settings, "kaggle_max_cpu_gpu_minutes", 120)
+
+
+def test_kaggle_submit_uses_only_private_preapproved_template(monkeypatch, tmp_path):
+    prepare_settings(monkeypatch, tmp_path)
+    client = FakeKaggleCLI()
+    provider = KaggleKernelProvider(client)
+    ref = asyncio.run(provider.submit(workload()))
+    assert ref.provider == "kaggle"
+    assert ref.execution_id == "test-owner/omnigrid-12345678123456781234"
+    args, timeout = client.calls[0]
+    assert args[:3] == ["kernels", "push", "--path"]
+    assert "--timeout" in args
+    assert timeout == settings.kaggle_command_timeout_seconds
+
+
+def test_kaggle_dispatch_is_disabled_by_default(monkeypatch):
+    monkeypatch.setattr(settings, "kaggle_dispatch_enabled", False)
+    with pytest.raises(RuntimeError, match="disabled"):
+        asyncio.run(KaggleKernelProvider(FakeKaggleCLI()).submit(workload()))
+
+
+def test_kaggle_template_path_escape_is_rejected(monkeypatch, tmp_path):
+    prepare_settings(monkeypatch, tmp_path)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "templates" / "escape").symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="inside"):
+        KaggleKernelProvider(FakeKaggleCLI())._prepare_template(workload("escape"))
+
+
+def test_kaggle_status_and_logs_use_official_cli(monkeypatch):
+    client = FakeKaggleCLI()
+    provider = KaggleKernelProvider(client)
+    status = asyncio.run(provider.get_status("test-owner/example-kernel"))
+    logs = asyncio.run(provider.get_logs("test-owner/example-kernel"))
+    assert status.state == "running"
+    assert logs == "training started"
+    assert asyncio.run(provider.cancel("test-owner/example-kernel")) is False
