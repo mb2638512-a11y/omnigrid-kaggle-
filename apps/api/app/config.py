@@ -8,6 +8,10 @@ class Settings(BaseSettings):
     api_access_token: str | None = Field(default=None, validation_alias="OMNIGRID_API_ACCESS_TOKEN")
     database_url: str | None = Field(default=None, validation_alias="DATABASE_URL")
     database_path: str = Field(default="./data/omnigrid.sqlite3", validation_alias="DATABASE_PATH")
+    llm_base_url: str | None = Field(default=None, validation_alias="OMNIGRID_LLM_BASE_URL")
+    llm_model: str | None = Field(default=None, validation_alias="OMNIGRID_LLM_MODEL")
+    llm_api_key: str | None = Field(default=None, validation_alias="OMNIGRID_LLM_API_KEY")
+    llm_timeout_seconds: int = Field(default=90, ge=5, le=600, validation_alias="OMNIGRID_LLM_TIMEOUT_SECONDS")
     kaggle_cli_path: str = "kaggle"
     kaggle_command_timeout_seconds: int = 45
     kaggle_dispatch_enabled: bool = Field(default=False, validation_alias="OMNIGRID_KAGGLE_DISPATCH_ENABLED")
