@@ -140,7 +140,7 @@ def create_job(job):
             from sqlalchemy.dialects.postgresql import insert
             result = conn.execute(insert(jobs).values(**values).on_conflict_do_nothing(
                 index_elements=[jobs.c.idempotency_key]
-            ).returning(jobs.c.id)
+            ).returning(jobs.c.id))
         else:
             from sqlalchemy.dialects.sqlite import insert
             result = conn.execute(insert(jobs).values(**values).on_conflict_do_nothing(
