@@ -36,6 +36,7 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       OMNIGRID_TEST_DATABASE_URL: postgresql+psycopg://omnigrid:test-password@localhost:5432/omnigrid_test
+      OMNIGRID_OUTBOX_TEST_DATABASE_URL: postgresql+psycopg://omnigrid:test-password@localhost:5432/omnigrid_outbox_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,7 +46,9 @@ jobs:
       - run: python -m compileall -q app migrations
       - name: Smoke-test SQLite migrations
         run: DATABASE_URL=sqlite:///./migration-smoke.sqlite3 alembic upgrade head
-      - name: Test PostgreSQL migrations first, then API and scheduler
+      - name: Create isolated PostgreSQL database for outbox integration
+        run: PGPASSWORD=test-password psql -h localhost -U omnigrid -d omnigrid_test -c "CREATE DATABASE omnigrid_outbox_test;"
+      - name: Test PostgreSQL migrations, transactional outbox, scheduler and API
         run: pytest -q tests/test_postgres.py tests/test_api.py tests/test_jobs_api.py tests/test_scheduler.py
 
   web:
