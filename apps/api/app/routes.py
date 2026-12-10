@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field, field_validator
 from .config import settings
+from .capacity import QuotaWindow, estimate_capacity
 from .kaggle_cli import cli
 from .placement import plan_placement
 from .providers.base import ResourceKind, WorkloadRequest
@@ -100,6 +101,48 @@ async def kaggle_quota(resource: Literal["gpu", "tpu"] = Query("gpu")):
         "observed_at": snapshot.observed_at.isoformat(),
         "source": snapshot.source,
     }
+
+@router.get("/kaggle/capacity")
+async def kaggle_capacity():
+    """Report verified weekly accelerator capacity against a continuous 168-hour target."""
+    provider = KaggleKernelProvider()
+    resources = []
+    for resource in (ResourceKind.GPU, ResourceKind.TPU):
+        snapshot = await provider.read_quota(resource)
+        estimate = estimate_capacity(QuotaWindow(
+            provider="kaggle",
+            resource=resource.value,
+            quota_hours=snapshot.limit_hours
+                if snapshot.confidence.value == "verified" else None,
+            window_hours=168.0,
+        ))
+        session_cap = (
+            settings.kaggle_max_tpu_minutes
+            if resource == ResourceKind.TPU
+            else settings.kaggle_max_cpu_gpu_minutes
+        )
+        resources.append({
+            "resource": resource.value,
+            "quota_verified": snapshot.confidence.value == "verified",
+            "quota_limit_hours": snapshot.limit_hours,
+            "quota_used_hours": snapshot.consumed_hours,
+            "quota_remaining_hours": snapshot.available_hours,
+            "quota_resets_at": snapshot.window_resets_at.isoformat()
+                if snapshot.window_resets_at else None,
+            "weekly_continuous_coverage_percent": estimate.coverage_percent,
+            "equivalent_continuous_workers": estimate.equivalent_continuous_workers,
+            "additional_hours_for_one_continuous_worker": estimate.additional_hours_needed,
+            "max_single_session_minutes": session_cap,
+            "status": estimate.status,
+        })
+    return {
+        "provider": "kaggle",
+        "window_hours": 168,
+        "target": "one continuous worker, 24 hours/day for 7 days",
+        "resources": resources,
+        "note": "Quota is account-specific and may change. Coverage is an estimate from the official quota snapshot, not a guarantee of availability.",
+    }
+
 
 @router.post("/kaggle/diagnostics")
 async def kaggle_diagnostics():
