@@ -7,6 +7,7 @@ from app.db import (
     init_db,
     outbox_events,
     release_scheduler_lease,
+    renew_scheduler_lease,
     retry_outbox_event,
     scheduler_leases,
     select,
@@ -60,6 +61,8 @@ def test_scheduler_lease_is_exclusive_and_owner_scoped(tmp_path, monkeypatch):
     assert acquire_scheduler_lease("dispatch", "instance-b", ttl_seconds=60) is False
     # The current holder may renew its own lease.
     assert acquire_scheduler_lease("dispatch", "instance-a", ttl_seconds=90) is True
+    assert renew_scheduler_lease("dispatch", "instance-b") is False
+    assert renew_scheduler_lease("dispatch", "instance-a", ttl_seconds=120) is True
     assert release_scheduler_lease("dispatch", "instance-b") is False
     assert release_scheduler_lease("dispatch", "instance-a") is True
     assert acquire_scheduler_lease("dispatch", "instance-b", ttl_seconds=60) is True
