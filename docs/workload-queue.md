@@ -12,6 +12,7 @@ Endpoints:
 - POST /api/v1/jobs/{job_id}/cancel — cancel only while queued.
 - GET /api/v1/scheduler/preview — read-only fail-closed placement preview.
 - GET /api/v1/scheduler/workers — worker heartbeat and liveness summary.
+- GET /api/v1/kaggle/quota?resource=gpu or tpu — query the current account's weekly accelerator quota.
 
 ## Persistence and outbox
 
@@ -31,16 +32,18 @@ The Compose worker starts after the API health check (which is reached only afte
 
 The worker registry reports online, stale (heartbeat older than 30 seconds), and offline workers. Graceful shutdown marks the worker offline. Hard crashes become stale.
 
-## Kaggle adapter
+## Kaggle quota and adapter
 
-A separate adapter is implemented against the official Kaggle CLI for pre-approved server-side templates. It uses kernels push, kernels status, and kernels logs; dispatch is disabled by default and not wired to the scheduler. It refuses arbitrary user source, requires a finite runtime, creates private kernel references, and reconciles a prior kernel status before pushing again with the same idempotency key.
+A separate adapter queries the official top-level Kaggle quota command with JSON output. GPU/TPU snapshots become verified only when resource, used, remaining, total, and refresh data parse correctly. Missing entries, auth errors, CLI errors, and unsupported output remain unknown. A quota snapshot is not a live capacity offer; the scheduler does not infer that a GPU/TPU is immediately available.
 
-Quota and capacity remain unknown. Output download is not yet connected to durable object storage. The CLI exposes kernel deletion but no safe run-stop command, so deletion is not treated as cancellation.
+The kernel adapter is implemented against the official CLI for pre-approved server-side templates. It uses kernels push, kernels status, and kernels logs; dispatch is disabled by default and not wired to the scheduler. It refuses arbitrary user source, requires a finite runtime, creates private kernel references, and reconciles a prior kernel status before pushing again with the same idempotency key.
+
+Output download is not yet connected to durable object storage. The CLI exposes kernel deletion but no safe run-stop command, so deletion is not treated as cancellation.
 
 ## Deliberate limitations
 
 - dispatch_enabled remains false in the scheduler.
-- No verified Kaggle account quota/capacity integration.
+- No verified live capacity/availability source.
 - No durable object storage for output/checkpoints.
 - No worker execution fencing or checkpoint/restore/traffic cutover.
 - The temporary production bearer token is not multi-user authentication or tenant isolation.
@@ -48,4 +51,4 @@ Quota and capacity remain unknown. Output download is not yet connected to durab
 
 ## Next milestone
 
-Verify the real Kaggle account's quota and a controlled template run, then wire dispatch only after output persistence, reconciliation, and recovery are tested.
+Verify the real Kaggle account's quota output and a controlled template run, then wire dispatch only after output persistence, reconciliation, and recovery are tested.
