@@ -1,0 +1,143 @@
+"""Gated adapter for pre-approved Kaggle notebook templates."""
+import json
+import re
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .base import ExecutionRef, ExecutionStatus, QuotaConfidence, QuotaSnapshot, ResourceKind, WorkloadRequest
+from ..config import settings
+from ..kaggle_cli import cli
+
+TEMPLATE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+OWNER = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
+KERNEL_REF = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+class KaggleKernelProvider:
+    name = "kaggle"
+
+    def __init__(self, client=cli):
+        self.client = client
+
+    async def capabilities(self):
+        return {
+            "submission": "official_cli_kernels_push",
+            "status": "official_cli_kernels_status",
+            "logs": "official_cli_kernels_logs",
+            "outputs": "not_yet_persisted",
+            "cancellation": "unsupported_no_verified_stop_command",
+            "quota": "unknown",
+            "dispatch_enabled": bool(settings.kaggle_dispatch_enabled),
+        }
+
+    async def discover_capacity(self):
+        return []
+
+    async def read_quota(self, resource: ResourceKind):
+        return QuotaSnapshot(
+            provider=self.name, account_ref=settings.kaggle_kernel_owner or "unverified",
+            resource=resource, limit_hours=None, consumed_hours=None,
+            available_hours=None, window_resets_at=None,
+            observed_at=datetime.now(timezone.utc),
+            confidence=QuotaConfidence.UNKNOWN, source="not-integrated",
+        )
+
+    def _prepare_template(self, workload):
+        if not settings.kaggle_kernel_template_root:
+            raise RuntimeError("KAGGLE_KERNEL_TEMPLATE_ROOT is not configured")
+        owner = settings.kaggle_kernel_owner or ""
+        if not OWNER.fullmatch(owner):
+            raise RuntimeError("KAGGLE_KERNEL_OWNER is missing or invalid")
+        template_id = getattr(workload, "template_id", None)
+        if not template_id or not TEMPLATE_ID.fullmatch(template_id):
+            raise ValueError("A valid pre-approved template_id is required")
+        root = Path(settings.kaggle_kernel_template_root).expanduser().resolve(strict=True)
+        template = (root / template_id).resolve(strict=True)
+        if root not in template.parents or not template.is_dir():
+            raise ValueError("Template must be a directory inside the configured root")
+        if any(p.is_symlink() for p in template.rglob("*")):
+            raise ValueError("Symlinks are not allowed in provider templates")
+        if sum(p.stat().st_size for p in template.rglob("*") if p.is_file()) > 50 * 1024 * 1024:
+            raise ValueError("Template exceeds the 50 MiB safety limit")
+        meta_file = template / "kernel-metadata.json"
+        if not meta_file.is_file():
+            raise ValueError("Template is missing kernel-metadata.json")
+        metadata = json.loads(meta_file.read_text(encoding="utf-8"))
+        code_file = metadata.get("code_file")
+        if not isinstance(code_file, str) or not code_file:
+            raise ValueError("Kernel metadata must specify code_file")
+        code_path = (template / code_file).resolve(strict=True)
+        if template not in code_path.parents or not code_path.is_file():
+            raise ValueError("code_file must resolve inside the approved template")
+        temp = tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-")
+        workdir = Path(temp.name) / "kernel"
+        shutil.copytree(template, workdir)
+        slug = "omnigrid-" + re.sub(r"[^a-f0-9]", "", workload.job_id.lower())[:20]
+        kernel_ref = f"{owner}/{slug}"
+        metadata["id"] = kernel_ref
+        metadata["title"] = f"OMNIGRID {slug}"
+        metadata["is_private"] = True
+        (workdir / "kernel-metadata.json").write_text(
+            json.dumps(metadata, indent=2), encoding="utf-8"
+        )
+        return temp, kernel_ref, workdir
+
+    async def submit(self, workload: WorkloadRequest):
+        if not settings.kaggle_dispatch_enabled:
+            raise RuntimeError("Kaggle dispatch is disabled by server configuration")
+        if not self.client.executable or not self.client.configured():
+            raise RuntimeError("Kaggle CLI or server-side credentials are unavailable")
+        if not isinstance(workload.max_runtime_minutes, int) or workload.max_runtime_minutes <= 0:
+            raise ValueError("A finite positive runtime limit is required")
+        cap = settings.kaggle_max_tpu_minutes if workload.resource == ResourceKind.TPU else settings.kaggle_max_cpu_gpu_minutes
+        if workload.max_runtime_minutes > cap:
+            raise ValueError("Runtime exceeds configured provider safety cap")
+        if not workload.idempotency_key:
+            raise ValueError("Provider idempotency key is required")
+        temp, kernel_ref, workdir = self._prepare_template(workload)
+        try:
+            args = ["kernels", "push", "--path", str(workdir),
+                    "--timeout", str(workload.max_runtime_minutes * 60)]
+            if workload.resource == ResourceKind.GPU:
+                if not settings.kaggle_gpu_accelerator:
+                    raise RuntimeError("KAGGLE_GPU_ACCELERATOR must be configured explicitly")
+                args += ["--accelerator", settings.kaggle_gpu_accelerator]
+            if workload.resource == ResourceKind.TPU:
+                if not settings.kaggle_tpu_accelerator:
+                    raise RuntimeError("KAGGLE_TPU_ACCELERATOR must be configured explicitly")
+                args += ["--accelerator", settings.kaggle_tpu_accelerator]
+            result = await self.client.run(args, timeout=settings.kaggle_command_timeout_seconds)
+            if not result.ok:
+                raise RuntimeError((result.stderr or result.stdout or "Kaggle submission failed")[-4000:])
+            return ExecutionRef(self.name, kernel_ref, datetime.now(timezone.utc))
+        finally:
+            temp.cleanup()
+
+    async def get_status(self, execution_id: str):
+        if not KERNEL_REF.fullmatch(execution_id):
+            raise ValueError("Invalid Kaggle kernel reference")
+        result = await self.client.run(["kernels", "status", execution_id])
+        if not result.ok:
+            return ExecutionStatus(execution_id, "unknown", message=(result.stderr or result.stdout)[-2000:])
+        text = (result.stdout + " " + result.stderr).lower()
+        state = next((s for s in ("queued", "running", "completed", "complete", "failed", "error")
+                      if re.search(r"\\b" + s + r"\\b", text)), "unknown")
+        state = {"complete": "completed", "error": "failed"}.get(state, state)
+        return ExecutionStatus(execution_id, state, message=(result.stdout or result.stderr)[-2000:])
+
+    async def get_logs(self, execution_id: str):
+        if not KERNEL_REF.fullmatch(execution_id):
+            raise ValueError("Invalid Kaggle kernel reference")
+        result = await self.client.run(["kernels", "logs", execution_id])
+        if not result.ok:
+            raise RuntimeError((result.stderr or result.stdout)[-2000:])
+        return result.stdout
+
+    async def cancel(self, execution_id: str):
+        # Deleting a kernel is destructive and is not equivalent to stopping a run.
+        return False
+
+    async def collect_outputs(self, execution_id: str):
+        raise RuntimeError("Output download needs durable object storage and retention, not configured yet.")
