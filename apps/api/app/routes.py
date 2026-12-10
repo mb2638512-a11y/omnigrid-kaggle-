@@ -61,6 +61,7 @@ async def kaggle_status():
         settings.kaggle_dispatch_enabled and settings.kaggle_auto_dispatch_enabled
     )
     templates = {
+        "cpu": bool(settings.kaggle_cpu_template_id),
         "gpu": bool(settings.kaggle_gpu_template_id and settings.kaggle_gpu_accelerator),
         "tpu": bool(settings.kaggle_tpu_template_id and settings.kaggle_tpu_accelerator),
     }
@@ -86,7 +87,7 @@ async def kaggle_status():
 
 
 @router.get("/kaggle/quota")
-async def kaggle_quota(resource: Literal["gpu", "tpu"] = Query("gpu")):
+async def kaggle_quota(resource: Literal["cpu", "gpu", "tpu"] = Query("gpu")):
     """Read weekly accelerator quota; unknown stays unknown if CLI/account data is unavailable."""
     snapshot = await KaggleKernelProvider().read_quota(ResourceKind(resource))
     return {
@@ -107,7 +108,7 @@ async def kaggle_capacity():
     """Report verified weekly accelerator capacity against a continuous 168-hour target."""
     provider = KaggleKernelProvider()
     resources = []
-    for resource in (ResourceKind.GPU, ResourceKind.TPU):
+    for resource in (ResourceKind.CPU, ResourceKind.GPU, ResourceKind.TPU):
         snapshot = await provider.read_quota(resource)
         estimate = estimate_capacity(QuotaWindow(
             provider="kaggle",
@@ -231,8 +232,8 @@ async def dispatch_job(job_id: str):
         raise HTTPException(404, "Job not found.")
     if job["state"] not in {"queued", "failed"}:
         raise HTTPException(409, "Only queued or checkpointed jobs can be dispatched.")
-    if job["resource"] not in {"gpu", "tpu"}:
-        raise HTTPException(409, "Kaggle dispatch currently requires a GPU or TPU quota snapshot.")
+    if job["resource"] not in {"cpu", "gpu", "tpu"}:
+        raise HTTPException(409, "Unsupported Kaggle compute resource.")
     total_runtime = job.get("max_runtime_minutes")
     if not isinstance(total_runtime, int) or total_runtime <= 0:
         raise HTTPException(409, "A finite maximum runtime is required.")
@@ -280,6 +281,8 @@ async def dispatch_job(job_id: str):
         raise HTTPException(409, "Verified Kaggle quota is insufficient for a session.")
     if remaining_runtime > session_runtime and not settings.kaggle_checkpointing_enabled:
         raise HTTPException(409, "This workload needs multiple sessions; enable checkpointing and use a reviewed resumable template.")
+    if resource == ResourceKind.CPU and not settings.kaggle_cpu_template_id:
+        raise HTTPException(503, "KAGGLE_CPU_TEMPLATE_ID must be explicitly configured.")
     if resource == ResourceKind.GPU and not settings.kaggle_gpu_accelerator:
         raise HTTPException(503, "KAGGLE_GPU_ACCELERATOR must be explicitly configured.")
     if resource == ResourceKind.TPU and not settings.kaggle_tpu_accelerator:
