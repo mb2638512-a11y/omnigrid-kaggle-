@@ -1,15 +1,28 @@
 import json
 import re
+import hmac
 from uuid import uuid4
 from datetime import datetime, timezone
 from typing import Literal
-from fastapi import APIRouter, HTTPException, Query, Header
+from fastapi import APIRouter, HTTPException, Query, Header, Depends
 from pydantic import BaseModel, Field, field_validator
+from .config import settings
 from .kaggle_cli import cli
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
                  queue_summary, cancel_queued_job)
 
-router=APIRouter(prefix="/api/v1")
+async def require_api_access(authorization: str | None = Header(default=None)):
+    """Temporary single-token production gate; replace with tenant auth before public launch."""
+    if settings.environment.lower() not in {"prod", "production"}:
+        return
+    expected=settings.api_access_token
+    if not expected:
+        raise HTTPException(503,"Production API access token is not configured.")
+    scheme, _, supplied=(authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(401,"Valid bearer token required.")
+
+router=APIRouter(prefix="/api/v1", dependencies=[Depends(require_api_access)])
 KERNEL_REF=re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 class JobSubmission(BaseModel):
