@@ -91,7 +91,7 @@ ai Compose profile.
 
 1. Copy .env.example to .env and set OMNIGRID_LLM_MODEL.
 2. Start the normal stack.
-3. Start the optional model runtime with: docker compose --profile ai up -d ollama.
+3. Start the stack and optional model runtime with: docker compose --profile ai up -d.
 4. The ai profile's one-shot model-init service automatically pulls the configured model into the persistent Ollama volume.
 5. Configure OMNIGRID_LLM_BASE_URL=http://ollama:11434/v1 for API/worker containers (the example .env already does this).
 6. Keep the LLM endpoint private to the Compose network; do not expose it publicly.
