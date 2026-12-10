@@ -503,7 +503,7 @@ def mark_execution_attempt_running(attempt_id: str):
         if attempt is None:
             return None
         if attempt["status"] in {"succeeded", "failed", "cancelled"}:
-            return dict(attempt)
+            return serialize_attempt(attempt)
         conn.execute(
             update(execution_attempts).where(
                 execution_attempts.c.id == attempt_id,
@@ -516,7 +516,7 @@ def mark_execution_attempt_running(attempt_id: str):
                 updated_at=timestamp,
             )
         )
-        return dict(conn.execute(
+        return serialize_attempt(conn.execute(
             select(execution_attempts).where(execution_attempts.c.id == attempt_id)
         ).mappings().one())
 
