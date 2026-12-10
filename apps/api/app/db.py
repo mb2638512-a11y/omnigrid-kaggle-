@@ -521,36 +521,3 @@ def list_execution_attempts(job_id: str):
             ).order_by(execution_attempts.c.attempt_number.desc())
         ).mappings().all()
     return [dict(row) for row in rows]
-
-
-# Durable execution ledger. Attempts are records only until a provider adapter
-# has been verified and dispatch is explicitly enabled.
-execution_attempts = Table(
-    "execution_attempts", metadata,
-    Column("id", String(36), primary_key=True),
-    Column("job_id", String(36), nullable=False),
-    Column("attempt_number", Integer, nullable=False),
-    Column("provider", String(80), nullable=False),
-    Column("provider_idempotency_key", String(160), nullable=False),
-    Column("status", String(24), nullable=False, server_default="prepared"),
-    Column("worker_id", String(160)),
-    Column("provider_execution_id", String(255)),
-    Column("lease_expires_at", String(40)),
-    Column("error_message", Text),
-    Column("result_json", Text),
-    Column("created_at", String(40), nullable=False),
-    Column("updated_at", String(40), nullable=False),
-    UniqueConstraint("job_id", "attempt_number", name="uq_attempt_job_number"),
-    UniqueConstraint("provider", "provider_idempotency_key",
-                     name="uq_attempt_provider_idempotency"),
-)
-
-
-def list_execution_attempts(job_id: str):
-    with connect() as conn:
-        rows = conn.execute(
-            select(execution_attempts)
-            .where(execution_attempts.c.job_id == job_id)
-            .order_by(execution_attempts.c.attempt_number.desc())
-        ).mappings().all()
-    return [dict(row) for row in rows]
