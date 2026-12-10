@@ -56,6 +56,19 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  ollama-model-init:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OMNIGRID_LLM_MODEL: ${OMNIGRID_LLM_MODEL:-qwen2.5:1.5b}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull \"$OMNIGRID_LLM_MODEL\""]
+    restart: "no"
+
   api:
     build: ./apps/api
     env_file:
