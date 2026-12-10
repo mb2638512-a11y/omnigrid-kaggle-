@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.config import settings
-from app.db import create_job, get_job, init_db, claim_outbox_events
+from app.db import create_job, get_job, init_db, claim_outbox_events, list_workers
 from app.worker import run_once
 
 
@@ -37,3 +37,7 @@ def test_worker_reconciles_job_but_never_dispatches_without_verified_provider(
     assert stored["state"] == "queued"
     # No outbox event is left claimed after successful reconciliation.
     assert claim_outbox_events("second-worker", limit=10) == []
+    workers = list_workers()
+    assert len(workers) == 1
+    assert workers[0]["worker_id"] == "test-worker"
+    assert workers[0]["health"] == "online"
