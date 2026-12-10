@@ -116,3 +116,25 @@ def test_scheduler_preview_never_claims_unknown_capacity(tmp_path, monkeypatch):
     assert body["dispatch_enabled"] is False
     assert body["items"][0]["state"] == "blocked"
     assert body["items"][0]["reason"] == "no_verified_capacity"
+
+
+def test_job_attempt_history_endpoint_is_read_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempt-history.sqlite3"))
+    from app.db import init_db, create_execution_attempt
+    init_db()
+    response = client.post(
+        "/api/v1/jobs",
+        json={"name": "attempt-history", "resource": "cpu", "max_runtime_minutes": 10, "max_cost_usd": 0},
+        headers={"Idempotency-Key": "attempt-history-key-01"},
+    )
+    assert response.status_code == 202
+    job_id = response.json()["job"]["id"]
+    attempt, created = create_execution_attempt(
+        job_id, "test-provider", "attempt-history-provider-key"
+    )
+    assert created is True
+    history = client.get(f"/api/v1/jobs/{job_id}/attempts")
+    assert history.status_code == 200
+    assert history.json()["items"][0]["id"] == attempt["id"]
+    assert client.get("/api/v1/jobs/not-a-job/attempts").status_code == 404
