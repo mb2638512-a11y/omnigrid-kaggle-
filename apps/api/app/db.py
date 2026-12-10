@@ -557,4 +557,10 @@ def list_execution_attempts(job_id: str):
                 execution_attempts.c.job_id == job_id
             ).order_by(execution_attempts.c.attempt_number.desc())
         ).mappings().all()
-    return [dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = dict(row)
+        raw_result = item.pop("result_json", None)
+        item["result"] = json.loads(raw_result) if raw_result else None
+        items.append(item)
+    return items
