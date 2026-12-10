@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+kaggle.json
+*.log
+.DS_Store
+coverage/
+.pytest_cache/
