@@ -149,6 +149,18 @@ def test_kaggle_quota_json_is_parsed_as_verified_hours():
     assert snapshot.limit_hours == 30
 
 
+def test_kaggle_cpu_quota_is_used_only_when_official_cli_reports_it():
+    output = json.dumps([{
+        "resource": "CPU", "used": "10h", "remaining": "20h", "total": "30h",
+        "refreshAt": "2026-12-15T00:00:00+00:00",
+    }])
+    snapshot = asyncio.run(
+        KaggleKernelProvider(FakeKaggleCLI(quota_output=output)).read_quota(ResourceKind.CPU)
+    )
+    assert snapshot.confidence == QuotaConfidence.VERIFIED
+    assert snapshot.available_hours == 20
+
+
 def test_kaggle_quota_missing_or_unparseable_stays_unknown():
     provider = KaggleKernelProvider(FakeKaggleCLI(quota_output="No quota information available"))
     snapshot = asyncio.run(provider.read_quota(ResourceKind.TPU))
