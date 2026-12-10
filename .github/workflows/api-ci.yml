@@ -43,10 +43,10 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q app migrations
-      - name: Smoke-test SQLite migration
+      - name: Smoke-test SQLite migrations
         run: DATABASE_URL=sqlite:///./migration-smoke.sqlite3 alembic upgrade head
-      - name: Test API and PostgreSQL persistence/migrations
-        run: pytest -q
+      - name: Test PostgreSQL migrations first, then API and scheduler
+        run: pytest -q tests/test_postgres.py tests/test_api.py tests/test_jobs_api.py tests/test_scheduler.py
 
   web:
     runs-on: ubuntu-latest
