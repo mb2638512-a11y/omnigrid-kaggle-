@@ -15,6 +15,7 @@ export default function Home() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [queue, setQueue] = useState<Queue>({ queued: 0, running: 0, completed: 0, failed: 0 });
   const [workers, setWorkers] = useState<Worker[]>([]);
+  const [cpuQuota, setCpuQuota] = useState<Quota | null>(null);
   const [gpuQuota, setGpuQuota] = useState<Quota | null>(null);
   const [tpuQuota, setTpuQuota] = useState<Quota | null>(null);
   const [capacity, setCapacity] = useState<CapacityResource[]>([]);
@@ -46,17 +47,20 @@ export default function Home() {
 
   const refreshQuota = useCallback(async () => {
     try {
-      const [gpuResponse, tpuResponse, capacityResponse] = await Promise.all([
+      const [cpuResponse, gpuResponse, tpuResponse, capacityResponse] = await Promise.all([
+        fetch(`${API}/api/v1/kaggle/quota?resource=cpu`, { cache: "no-store" }),
         fetch(`${API}/api/v1/kaggle/quota?resource=gpu`, { cache: "no-store" }),
         fetch(`${API}/api/v1/kaggle/quota?resource=tpu`, { cache: "no-store" }),
         fetch(`${API}/api/v1/kaggle/capacity`, { cache: "no-store" }),
       ]);
-      if (!gpuResponse.ok || !tpuResponse.ok || !capacityResponse.ok) throw new Error("Quota request failed");
+      if (!cpuResponse.ok || !gpuResponse.ok || !tpuResponse.ok || !capacityResponse.ok) throw new Error("Quota request failed");
+      setCpuQuota(await cpuResponse.json());
       setGpuQuota(await gpuResponse.json());
       setTpuQuota(await tpuResponse.json());
       const capacityData = await capacityResponse.json();
       setCapacity(capacityData.resources || []);
     } catch {
+      setCpuQuota(null);
       setGpuQuota(null);
       setTpuQuota(null);
       setCapacity([]);
@@ -101,7 +105,7 @@ export default function Home() {
         <section className="grid">
           <div className="card wide">
             <div className="provider-row"><div><div className="provider-name">Kaggle</div><div className="provider-meta">Notebook compute · CPU / GPU / TPU (availability varies)</div></div><span className={`status ${providerReady ? "ok" : ""}`}>{connection === "offline" ? "API OFFLINE" : providerReady ? "CREDENTIALS DETECTED" : "NOT READY"}</span></div>
-            <div className="provider-details"><div><span>CLI installed</span><strong>{status ? (status.cli_installed ? "Yes" : "No") : "—"}</strong></div><div><span>Credentials detected</span><strong>{status ? (status.credentials_configured ? "Yes" : "No") : "—"}</strong></div><div><span>GPU quota</span><strong>{gpuQuota?.verified ? `${gpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>GPU weekly 24/7 coverage</span><strong>{capacity.find((item) => item.resource === "gpu")?.weekly_continuous_coverage_percent != null ? `${capacity.find((item) => item.resource === "gpu")!.weekly_continuous_coverage_percent!.toFixed(1)}%` : "Unknown"}</strong></div><div><span>TPU quota</span><strong>{tpuQuota?.verified ? `${tpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>TPU weekly 24/7 coverage</span><strong>{capacity.find((item) => item.resource === "tpu")?.weekly_continuous_coverage_percent != null ? `${capacity.find((item) => item.resource === "tpu")!.weekly_continuous_coverage_percent!.toFixed(1)}%` : "Unknown"}</strong></div><div><span>Interactive session control</span><strong>Not supported by verified adapter</strong></div></div>
+            <div className="provider-details"><div><span>CLI installed</span><strong>{status ? (status.cli_installed ? "Yes" : "No") : "—"}</strong></div><div><span>Credentials detected</span><strong>{status ? (status.credentials_configured ? "Yes" : "No") : "—"}</strong></div><div><span>CPU quota</span><strong>{cpuQuota?.verified ? `${cpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>CPU weekly 24/7 coverage</span><strong>{capacity.find((item) => item.resource === "cpu")?.weekly_continuous_coverage_percent != null ? `${capacity.find((item) => item.resource === "cpu")!.weekly_continuous_coverage_percent!.toFixed(1)}%` : "Unknown"}</strong></div><div><span>GPU quota</span><strong>{gpuQuota?.verified ? `${gpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>GPU weekly 24/7 coverage</span><strong>{capacity.find((item) => item.resource === "gpu")?.weekly_continuous_coverage_percent != null ? `${capacity.find((item) => item.resource === "gpu")!.weekly_continuous_coverage_percent!.toFixed(1)}%` : "Unknown"}</strong></div><div><span>TPU quota</span><strong>{tpuQuota?.verified ? `${tpuQuota.remaining_hours}h remaining` : "Unknown"}</strong></div><div><span>TPU weekly 24/7 coverage</span><strong>{capacity.find((item) => item.resource === "tpu")?.weekly_continuous_coverage_percent != null ? `${capacity.find((item) => item.resource === "tpu")!.weekly_continuous_coverage_percent!.toFixed(1)}%` : "Unknown"}</strong></div><div><span>Interactive session control</span><strong>Not supported by verified adapter</strong></div></div>
             <p className="card-desc">{status?.message || "Configure Kaggle credentials on the API host. Never paste tokens into this browser."}</p>
             <div className="actions"><a className="action primary" href="#settings">Setup instructions</a><a className="action" href="https://www.kaggle.com/code" target="_blank" rel="noreferrer">Open Kaggle ↗</a></div>
           </div>
