@@ -3,18 +3,24 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 
 from app.config import settings
-from app.db import audit, create_job, get_job, init_db, queue_summary
+from app.db import audit, create_job, get_job, queue_summary
 
 
 @pytest.mark.skipif(
     not os.getenv("OMNIGRID_TEST_DATABASE_URL"),
     reason="PostgreSQL integration URL is not configured",
 )
-def test_postgres_persistence_and_conflict_safe_idempotency(monkeypatch):
-    monkeypatch.setattr(settings, "database_url", os.environ["OMNIGRID_TEST_DATABASE_URL"])
-    init_db()
+def test_postgres_migrations_persistence_and_idempotency(monkeypatch):
+    database_url = os.environ["OMNIGRID_TEST_DATABASE_URL"]
+    monkeypatch.setattr(settings, "database_url", database_url)
+
+    migration_config = Config("alembic.ini")
+    migration_config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    command.upgrade(migration_config, "head")
 
     key = f"postgres-integration-{uuid4()}"
     now = datetime.now(timezone.utc).isoformat()
