@@ -1,4 +1,5 @@
 """Gated adapter for pre-approved Kaggle notebook templates."""
+import asyncio
 import json
 import hashlib
 import re
@@ -10,6 +11,7 @@ from pathlib import Path
 from .base import ExecutionRef, ExecutionStatus, QuotaConfidence, QuotaSnapshot, ResourceKind, WorkloadRequest
 from ..config import settings
 from ..kaggle_cli import cli
+from ..storage import S3ArtifactStore
 
 TEMPLATE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 OWNER = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
@@ -19,8 +21,9 @@ KERNEL_REF = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 class KaggleKernelProvider:
     name = "kaggle"
 
-    def __init__(self, client=cli):
+    def __init__(self, client=cli, store=None):
         self.client = client
+        self.store = store
 
     async def capabilities(self):
         return {
@@ -194,4 +197,15 @@ class KaggleKernelProvider:
         return False
 
     async def collect_outputs(self, execution_id: str):
-        raise RuntimeError("Output download needs durable object storage and retention, not configured yet.")
+        if not KERNEL_REF.fullmatch(execution_id):
+            raise ValueError("Invalid Kaggle kernel reference")
+        store = self.store or S3ArtifactStore()
+        with tempfile.TemporaryDirectory(prefix="omnigrid-kaggle-output-") as output_dir:
+            result = await self.client.run(
+                ["kernels", "output", execution_id, "--path", output_dir, "--force"],
+                timeout=max(300, settings.kaggle_command_timeout_seconds),
+            )
+            if not result.ok:
+                raise RuntimeError((result.stderr or result.stdout or "Kaggle output download failed")[-3000:])
+            prefix = f"kaggle/{execution_id}/outputs"
+            return await asyncio.to_thread(store.upload_directory, output_dir, prefix)
