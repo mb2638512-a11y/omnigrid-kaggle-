@@ -39,6 +39,9 @@ jobs:
       OMNIGRID_OUTBOX_TEST_DATABASE_URL: postgresql+psycopg://omnigrid:test-password@localhost:5432/omnigrid_outbox_test
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        working-directory: ${{ github.workspace }}
+        run: cp .env.example .env && docker compose config -q
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
