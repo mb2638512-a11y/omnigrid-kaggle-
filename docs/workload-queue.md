@@ -33,11 +33,13 @@ The API returns HTTP 202 and a `queued` job. Repeating the same request with the
 
 ## Persistence
 
-The data layer uses SQLAlchemy and supports PostgreSQL via `DATABASE_URL` and SQLite via `DATABASE_PATH`. Docker Compose now starts PostgreSQL 16 and configures the API to use it. Local unit tests continue to use isolated SQLite files.
+The data layer uses SQLAlchemy and supports PostgreSQL via `DATABASE_URL` and SQLite via `DATABASE_PATH`. Docker Compose starts PostgreSQL 16 and configures the API to use it. Local unit tests continue to use isolated SQLite files.
+
+An initial Alembic migration now creates the audit and jobs tables. The API Docker image applies `alembic upgrade head` before starting Uvicorn. CI smoke-tests SQLite migration and tests migrations plus persistence against PostgreSQL. Existing SQLite data is not automatically copied into PostgreSQL.
 
 The insert is protected by a unique idempotency-key constraint and a conflict-safe database insert. This is safe for concurrent duplicate intake, but it does not guarantee exactly-once execution.
 
-The current schema bootstrap uses `CREATE TABLE IF NOT EXISTS`; a versioned Alembic migration history, transactional outbox, distributed scheduler leases, connection-pool tuning, backup/restore, and controlled SQLite-to-PostgreSQL data migration are still outstanding. Do not assume changing `DATABASE_URL` migrates existing SQLite records.
+Still outstanding: transactional outbox, distributed scheduler leases, connection-pool tuning, backup/restore, and operational migration runbooks.
 
 ## Deliberate limitations
 
@@ -51,4 +53,4 @@ The current schema bootstrap uses `CREATE TABLE IF NOT EXISTS`; a versioned Alem
 
 ## Next engineering milestone
 
-Add versioned database migrations and an outbox/lease-backed scheduler. Only then implement provider dispatch, worker heartbeats, checkpoint lifecycle, and quota-aware placement.
+Add an outbox/lease-backed scheduler. Only then implement provider dispatch, worker heartbeats, checkpoint lifecycle, and quota-aware placement.
