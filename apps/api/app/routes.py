@@ -199,6 +199,20 @@ async def dispatch_job(job_id: str):
                 "message": "This job already has an active Kaggle execution."}
     attempt_number = len(attempts) + 1
     key = active["provider_idempotency_key"] if active else f"omnigrid:{job_id}:attempt:{attempt_number}"
+    preflight_workload = WorkloadRequest(
+        job_id=job_id,
+        resource=resource,
+        max_runtime_minutes=job["max_runtime_minutes"],
+        max_cost_usd=job["max_cost_usd"],
+        checkpoint_uri=job.get("checkpoint_uri"),
+        idempotency_key=key,
+        template_id=template_id,
+        payload=job.get("payload") or {},
+    )
+    try:
+        provider.validate_workload(preflight_workload)
+    except Exception as exc:
+        raise HTTPException(409, f"Provider template preflight failed: {str(exc)[:500]}")
     dispatcher_id = f"operator-dispatch:{uuid4()}"
     attempt, created = create_execution_attempt(
         job_id, "kaggle", key, worker_id=dispatcher_id
