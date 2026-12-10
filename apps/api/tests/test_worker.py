@@ -67,6 +67,7 @@ def _configure_auto_dispatch(monkeypatch):
     monkeypatch.setattr(settings, "kaggle_auto_dispatch_enabled", True)
     monkeypatch.setattr(settings, "kaggle_kernel_template_root", "/approved/templates")
     monkeypatch.setattr(settings, "kaggle_kernel_owner", "test-owner")
+    monkeypatch.setattr(settings, "kaggle_cpu_template_id", "approved-cpu")
     monkeypatch.setattr(settings, "kaggle_gpu_template_id", "approved-gpu")
     monkeypatch.setattr(settings, "kaggle_gpu_accelerator", "NVIDIA Tesla T4")
     monkeypatch.setattr(settings, "kaggle_max_cpu_gpu_minutes", 720)
