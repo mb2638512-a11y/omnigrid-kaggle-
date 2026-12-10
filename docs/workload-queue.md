@@ -9,6 +9,7 @@ Endpoints:
 - GET /api/v1/jobs — list jobs and queue counts.
 - GET /api/v1/jobs/{job_id} — retrieve a job.
 - GET /api/v1/jobs/{job_id}/attempts — inspect durable execution attempts.
+- GET /api/v1/jobs/{job_id}/attempts/{attempt_id}/artifacts/{index} — download only an artifact URI recorded on that attempt.
 - POST /api/v1/jobs/{job_id}/dispatch — operator-triggered Kaggle submission, disabled by default.
 - POST /api/v1/jobs/{job_id}/attempts/{attempt_id}/refresh — reconcile a submitted attempt with Kaggle status and collect outputs.
 - POST /api/v1/jobs/{job_id}/cancel — cancel only while queued.
