@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field, field_validator
 from .config import settings
 from .kaggle_cli import cli
 from .placement import plan_placement
-from .providers.base import ResourceKind
+from .providers.base import ResourceKind, WorkloadRequest
 from .providers.kaggle import KaggleKernelProvider
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
-                 queue_summary, cancel_queued_job, list_workers, list_execution_attempts)
+                 queue_summary, cancel_queued_job, list_workers, list_execution_attempts, create_execution_attempt, mark_execution_attempt_submitted, mark_execution_attempt_running, finish_execution_attempt)
 
 async def require_api_access(authorization: str | None = Header(default=None)):
     """Temporary single-token production gate; replace with tenant auth before public launch."""
@@ -146,6 +146,113 @@ async def job_attempts(job_id: str):
         raise HTTPException(404, "Job not found")
     return {"items": list_execution_attempts(job_id),
             "message": "Execution attempts are recorded when a verified provider dispatcher is enabled."}
+
+
+@router.post("/jobs/{job_id}/dispatch")
+async def dispatch_job(job_id: str):
+    """Operator-triggered Kaggle submission; never called automatically by the scheduler."""
+    if not settings.kaggle_dispatch_enabled:
+        raise HTTPException(503, "Kaggle dispatch is disabled by server configuration.")
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    if job["state"] not in {"queued", "failed"}:
+        raise HTTPException(409, "Only queued or failed jobs can be dispatched.")
+    if job["resource"] not in {"gpu", "tpu"}:
+        raise HTTPException(409, "Kaggle dispatch currently requires a GPU or TPU quota snapshot.")
+    if not isinstance(job["max_runtime_minutes"], int) or job["max_runtime_minutes"] <= 0:
+        raise HTTPException(409, "A finite maximum runtime is required.")
+    if job["max_cost_usd"] != 0:
+        raise HTTPException(409, "Manual Kaggle dispatch requires an explicit zero-dollar budget.")
+    template_id = (job.get("payload") or {}).get("template_id")
+    if not template_id:
+        raise HTTPException(409, "Job payload must reference an approved template_id.")
+    if not cli.executable or not cli.configured():
+        raise HTTPException(503, "Kaggle CLI or server-side credentials are unavailable.")
+    if not settings.kaggle_kernel_template_root or not settings.kaggle_kernel_owner:
+        raise HTTPException(503, "Kaggle template root and kernel owner are not configured.")
+
+    provider = KaggleKernelProvider()
+    resource = ResourceKind(job["resource"])
+    quota = await provider.read_quota(resource)
+    required_hours = job["max_runtime_minutes"] / 60
+    if quota.confidence.value != "verified" or quota.available_hours is None:
+        raise HTTPException(409, "Kaggle quota is unknown; this job remains queued.")
+    if quota.available_hours < required_hours:
+        raise HTTPException(409, "Verified Kaggle quota is below the requested runtime.")
+
+    max_minutes = settings.kaggle_max_tpu_minutes if resource == ResourceKind.TPU else settings.kaggle_max_cpu_gpu_minutes
+    if job["max_runtime_minutes"] > max_minutes:
+        raise HTTPException(409, "Requested runtime exceeds the configured Kaggle safety cap.")
+    if resource == ResourceKind.GPU and not settings.kaggle_gpu_accelerator:
+        raise HTTPException(503, "KAGGLE_GPU_ACCELERATOR must be explicitly configured.")
+    if resource == ResourceKind.TPU and not settings.kaggle_tpu_accelerator:
+        raise HTTPException(503, "KAGGLE_TPU_ACCELERATOR must be explicitly configured.")
+
+    attempts = list_execution_attempts(job_id)
+    active = next((item for item in attempts if item["status"] in
+                   {"prepared", "submitted", "running", "unknown"}), None)
+    if active and active["status"] in {"submitted", "running"}:
+        return {"job_id": job_id, "attempt": active, "submitted": True,
+                "message": "This job already has an active Kaggle execution."}
+    attempt_number = len(attempts) + 1
+    key = active["provider_idempotency_key"] if active else f"omnigrid:{job_id}:attempt:{attempt_number}"
+    attempt, created = create_execution_attempt(
+        job_id, "kaggle", key, worker_id="operator-dispatch"
+    )
+    if attempt["status"] not in {"prepared", "unknown"}:
+        return {"job_id": job_id, "attempt": attempt, "submitted": False}
+
+    workload = WorkloadRequest(
+        job_id=job_id,
+        resource=resource,
+        max_runtime_minutes=job["max_runtime_minutes"],
+        max_cost_usd=job["max_cost_usd"],
+        checkpoint_uri=job.get("checkpoint_uri"),
+        idempotency_key=attempt["provider_idempotency_key"],
+        template_id=template_id,
+    )
+    try:
+        execution = await provider.submit(workload)
+        saved = mark_execution_attempt_submitted(attempt["id"], execution.execution_id)
+        audit("job.kaggle.submitted", job_id, {
+            "attempt_id": attempt["id"], "kernel_ref": execution.execution_id,
+            "quota_remaining_hours_at_submit": quota.available_hours,
+        }, actor="operator")
+        return {"job_id": job_id, "attempt": saved, "submitted": True,
+                "message": "Kaggle accepted or reconciled the private kernel reference."}
+    except Exception as exc:
+        finish_execution_attempt(attempt["id"], "unknown", error_message=str(exc))
+        audit("job.kaggle.submission_unknown", job_id, {
+            "attempt_id": attempt["id"], "reason": str(exc)[:1000],
+        }, actor="operator")
+        raise HTTPException(
+            502,
+            "Kaggle submission outcome is uncertain. The attempt is retained for idempotent reconciliation; do not create a duplicate job.",
+        )
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/refresh")
+async def refresh_job_attempt(job_id: str, attempt_id: str):
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    attempt = next((item for item in list_execution_attempts(job_id)
+                    if item["id"] == attempt_id), None)
+    if attempt is None:
+        raise HTTPException(404, "Execution attempt not found for this job.")
+    if not attempt.get("provider_execution_id"):
+        raise HTTPException(409, "Attempt has no confirmed provider reference; use the dispatch endpoint to reconcile it.")
+    status = await KaggleKernelProvider().get_status(attempt["provider_execution_id"])
+    if status.state == "running":
+        attempt = mark_execution_attempt_running(attempt_id)
+    elif status.state == "completed":
+        attempt = finish_execution_attempt(attempt_id, "succeeded")
+    elif status.state == "failed":
+        attempt = finish_execution_attempt(attempt_id, "failed", error_message=status.message)
+    return {"job_id": job_id, "attempt": attempt, "provider_status": status.state,
+            "message": status.message}
+
 
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id:str):
