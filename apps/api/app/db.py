@@ -457,6 +457,33 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
         return values, True
 
 
+
+def claim_execution_attempt(attempt_id: str, worker_id: str, lease_seconds: int = 120):
+    """Atomically fence one dispatcher while it prepares or reconciles a provider submission."""
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    lease_until = (now + timedelta(
+        seconds=max(5, min(lease_seconds, 3600))
+    )).isoformat()
+    with connect() as conn:
+        result = conn.execute(
+            update(execution_attempts).where(
+                execution_attempts.c.id == attempt_id,
+                execution_attempts.c.status.in_(("prepared", "unknown")),
+                or_(
+                    execution_attempts.c.lease_expires_at.is_(None),
+                    execution_attempts.c.lease_expires_at <= now_text,
+                    execution_attempts.c.worker_id == worker_id,
+                ),
+            ).values(
+                worker_id=worker_id,
+                lease_expires_at=lease_until,
+                updated_at=now_text,
+            ).returning(execution_attempts)
+        ).mappings().first()
+    return serialize_attempt(result) if result else None
+
+
 def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str):
     """Record provider acceptance and move the job to running atomically."""
     timestamp = now_iso()
