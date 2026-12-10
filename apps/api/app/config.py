@@ -10,6 +10,13 @@ class Settings(BaseSettings):
     database_path: str = Field(default="./data/omnigrid.sqlite3", validation_alias="DATABASE_PATH")
     kaggle_cli_path: str = "kaggle"
     kaggle_command_timeout_seconds: int = 45
+    kaggle_dispatch_enabled: bool = Field(default=False, validation_alias="OMNIGRID_KAGGLE_DISPATCH_ENABLED")
+    kaggle_kernel_template_root: str | None = Field(default=None, validation_alias="KAGGLE_KERNEL_TEMPLATE_ROOT")
+    kaggle_kernel_owner: str | None = Field(default=None, validation_alias="KAGGLE_KERNEL_OWNER")
+    kaggle_gpu_accelerator: str | None = Field(default=None, validation_alias="KAGGLE_GPU_ACCELERATOR")
+    kaggle_tpu_accelerator: str | None = Field(default=None, validation_alias="KAGGLE_TPU_ACCELERATOR")
+    kaggle_max_cpu_gpu_minutes: int = Field(default=720, validation_alias="KAGGLE_MAX_CPU_GPU_MINUTES")
+    kaggle_max_tpu_minutes: int = Field(default=540, validation_alias="KAGGLE_MAX_TPU_MINUTES")
     kaggle_api_token: str | None = None
     kaggle_username: str | None = None
     kaggle_key: str | None = None
