@@ -266,7 +266,8 @@ class KaggleKernelProvider:
         # Deleting a kernel is destructive and is not equivalent to stopping a run.
         return False
 
-    async def collect_outputs(self, execution_id: str):
+    async def collect_outputs_with_control(self, execution_id: str):
+        """Download outputs, parse the trusted runtime control manifest, then persist artifacts."""
         if not KERNEL_REF.fullmatch(execution_id):
             raise ValueError("Invalid Kaggle kernel reference")
         store = self.store or S3ArtifactStore()
@@ -277,5 +278,23 @@ class KaggleKernelProvider:
             )
             if not result.ok:
                 raise RuntimeError((result.stderr or result.stdout or "Kaggle output download failed")[-3000:])
+            control = None
+            control_path = Path(output_dir) / "omnigrid-control.json"
+            if control_path.is_file() and not control_path.is_symlink():
+                if control_path.stat().st_size > 16384:
+                    raise ValueError("OMNIGRID control manifest exceeds the 16 KiB limit")
+                try:
+                    candidate = json.loads(control_path.read_text(encoding="utf-8"))
+                    if (isinstance(candidate, dict)
+                            and candidate.get("schema_version") == 1
+                            and candidate.get("status") in {"checkpointed", "completed"}):
+                        control = candidate
+                except (ValueError, OSError):
+                    control = None
             prefix = f"kaggle/{execution_id}/outputs"
-            return await asyncio.to_thread(store.upload_directory, output_dir, prefix)
+            artifacts = await asyncio.to_thread(store.upload_directory, output_dir, prefix)
+            return {"artifacts": artifacts, "control": control}
+
+    async def collect_outputs(self, execution_id: str):
+        result = await self.collect_outputs_with_control(execution_id)
+        return result["artifacts"]
