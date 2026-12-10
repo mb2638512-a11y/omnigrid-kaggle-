@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Header, Depends
 from pydantic import BaseModel, Field, field_validator
 from .config import settings
 from .kaggle_cli import cli
+from .placement import plan_placement
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
                  queue_summary, cancel_queued_job)
 
@@ -128,3 +129,19 @@ async def cancel_job(job_id:str):
 @router.get("/audit")
 async def audit_log(limit:int=Query(50,ge=1,le=200)):
     return {"items":recent_events(limit)}
+
+
+@router.get("/scheduler/preview")
+async def scheduler_preview(limit: int = Query(50, ge=1, le=200)):
+    """Read-only placement preview. Empty provider snapshots intentionally fail closed."""
+    queued = [job for job in list_jobs(limit) if job["state"] == "queued"]
+    decisions = [
+        {"job_id": job["id"], **plan_placement(job, offers=[], quotas=[])}
+        for job in queued
+    ]
+    return {
+        "dispatch_enabled": False,
+        "provider_capacity": "not_configured",
+        "items": decisions,
+        "message": "Preview only. No provider capacity or quota is currently verified; no jobs were submitted.",
+    }
