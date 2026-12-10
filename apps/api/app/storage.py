@@ -50,7 +50,10 @@ class S3ArtifactStore:
         return f"s3://{self.bucket}/{safe_key}"
 
     def upload_directory(self, directory: str | Path, prefix: str) -> list[str]:
-        root = Path(directory).resolve(strict=True)
+        source_root = Path(directory)
+        if source_root.is_symlink():
+            raise ValueError("Artifact output directory cannot be a symlink")
+        root = source_root.resolve(strict=True)
         if not root.is_dir():
             raise ValueError("Artifact output path must be a directory")
         safe_prefix = self._safe_key(prefix)
@@ -83,6 +86,8 @@ class S3ArtifactStore:
         if metadata.get("ContentLength", 0) > settings.artifact_max_file_bytes:
             raise ValueError("Artifact exceeds the configured per-file size limit")
         target = Path(destination)
+        if target.is_symlink():
+            raise ValueError("Artifact download destination cannot be a symlink")
         target.parent.mkdir(parents=True, exist_ok=True)
         self.client.download_file(self.bucket, key, str(target))
         return target
