@@ -1,0 +1,88 @@
+"""S3-compatible durable artifact storage (AWS S3 or MinIO)."""
+import mimetypes
+import os
+import re
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
+
+from .config import settings
+
+
+class S3ArtifactStore:
+    def __init__(self, client=None):
+        if client is not None:
+            self.client = client
+        else:
+            if not settings.artifact_s3_access_key or not settings.artifact_s3_secret_key:
+                raise RuntimeError("Artifact object-store credentials are not configured")
+            import boto3
+            self.client = boto3.client(
+                "s3",
+                endpoint_url=settings.artifact_s3_endpoint_url,
+                aws_access_key_id=settings.artifact_s3_access_key,
+                aws_secret_access_key=settings.artifact_s3_secret_key,
+                region_name=settings.artifact_s3_region,
+            )
+        self.bucket = settings.artifact_s3_bucket
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket):
+            raise ValueError("Artifact bucket name is invalid")
+
+    @staticmethod
+    def _safe_key(key: str) -> str:
+        path = PurePosixPath(key)
+        if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
+            raise ValueError("Artifact object key must be a safe relative path")
+        return str(path)
+
+    def upload_file(self, local_path: str | Path, key: str) -> str:
+        path = Path(local_path)
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("Artifact source must be a regular non-symlink file")
+        size = path.stat().st_size
+        if size > settings.artifact_max_file_bytes:
+            raise ValueError("Artifact exceeds the configured per-file size limit")
+        safe_key = self._safe_key(key)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.client.upload_file(
+            str(path), self.bucket, safe_key,
+            ExtraArgs={"ContentType": content_type},
+        )
+        return f"s3://{self.bucket}/{safe_key}"
+
+    def upload_directory(self, directory: str | Path, prefix: str) -> list[str]:
+        root = Path(directory).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Artifact output path must be a directory")
+        safe_prefix = self._safe_key(prefix)
+        objects = []
+        total = 0
+        for current, dirs, files in os.walk(root, followlinks=False):
+            current_path = Path(current)
+            if any((current_path / name).is_symlink() for name in dirs + files):
+                raise ValueError("Artifact output cannot contain symlinks")
+            dirs[:] = sorted(dirs)
+            for filename in sorted(files):
+                path = current_path / filename
+                if not path.is_file():
+                    continue
+                total += path.stat().st_size
+                if len(objects) >= 1000:
+                    raise ValueError("Artifact output contains more than 1000 files")
+                if total > settings.artifact_max_file_bytes * 4:
+                    raise ValueError("Artifact output exceeds the configured aggregate size limit")
+                relative = path.relative_to(root).as_posix()
+                objects.append(self.upload_file(path, f"{safe_prefix}/{relative}"))
+        return objects
+
+    def download_uri(self, uri: str, destination: str | Path) -> Path:
+        parsed = urlparse(uri)
+        if parsed.scheme != "s3" or parsed.netloc != self.bucket:
+            raise ValueError("Artifact URI must reference the configured S3 bucket")
+        key = self._safe_key(parsed.path.lstrip("/"))
+        metadata = self.client.head_object(Bucket=self.bucket, Key=key)
+        if metadata.get("ContentLength", 0) > settings.artifact_max_file_bytes:
+            raise ValueError("Artifact exceeds the configured per-file size limit")
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.client.download_file(self.bucket, key, str(target))
+        return target
