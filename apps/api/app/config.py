@@ -11,9 +11,7 @@ class Settings(BaseSettings):
     kaggle_key: str | None = None
     cors_origins: str = "http://localhost:3000"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
     @property
     def allowed_origins(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
-
+        return [x.strip() for x in self.cors_origins.split(",") if x.strip()]
 settings = Settings()
