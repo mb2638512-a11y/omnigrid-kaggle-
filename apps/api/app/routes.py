@@ -223,6 +223,7 @@ async def dispatch_job(job_id: str):
         checkpoint_uri=job.get("checkpoint_uri"),
         idempotency_key=attempt["provider_idempotency_key"],
         template_id=template_id,
+        payload=job.get("payload") or {},
     )
     try:
         execution = await provider.submit(workload)
