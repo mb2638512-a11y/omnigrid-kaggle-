@@ -1,0 +1,71 @@
+from pathlib import Path
+
+import pytest
+
+from app.config import settings
+from app.storage import S3ArtifactStore
+
+
+class FakeS3:
+    def __init__(self):
+        self.uploads = []
+        self.downloads = []
+
+    def upload_file(self, path, bucket, key, ExtraArgs=None):
+        self.uploads.append((path, bucket, key, ExtraArgs))
+
+    def head_object(self, Bucket, Key):
+        return {"ContentLength": 3}
+
+    def download_file(self, bucket, key, path):
+        self.downloads.append((bucket, key, path))
+        Path(path).write_bytes(b"abc")
+
+
+def test_upload_file_and_directory_to_configured_bucket(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(settings, "artifact_max_file_bytes", 100)
+    client = FakeS3()
+    store = S3ArtifactStore(client)
+
+    root = tmp_path / "output"
+    (root / "nested").mkdir(parents=True)
+    (root / "nested" / "result.json").write_text('{"ok":true}')
+    single_uri = store.upload_file(root / "nested" / "result.json", "jobs/job-1/result.json")
+    uris = store.upload_directory(root, "kaggle/owner/kernel/outputs")
+
+    assert single_uri == "s3://omnigrid-artifacts/jobs/job-1/result.json"
+    assert uris == ["s3://omnigrid-artifacts/kaggle/owner/kernel/outputs/nested/result.json"]
+    assert len(client.uploads) == 2
+
+
+def test_storage_rejects_path_traversal_symlinks_and_oversized_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(settings, "artifact_max_file_bytes", 3)
+    store = S3ArtifactStore(FakeS3())
+    source = tmp_path / "large.bin"
+    source.write_bytes(b"four")
+    with pytest.raises(ValueError, match="size"):
+        store.upload_file(source, "safe/file.bin")
+    with pytest.raises(ValueError, match="safe relative"):
+        store.upload_file(source, "../escape.bin")
+
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "link").symlink_to(source)
+    with pytest.raises(ValueError, match="symlinks"):
+        store.upload_directory(root, "safe/prefix")
+
+
+def test_download_requires_configured_bucket_and_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(settings, "artifact_max_file_bytes", 10)
+    client = FakeS3()
+    store = S3ArtifactStore(client)
+    with pytest.raises(ValueError, match="configured S3 bucket"):
+        store.download_uri("s3://other-bucket/key", tmp_path / "file.bin")
+    destination = store.download_uri(
+        "s3://omnigrid-artifacts/jobs/job-1/file.bin", tmp_path / "downloaded.bin"
+    )
+    assert destination.read_bytes() == b"abc"
+    assert len(client.downloads) == 1
