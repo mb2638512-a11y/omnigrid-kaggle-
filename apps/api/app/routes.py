@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 from .config import settings
 from .kaggle_cli import cli
 from .placement import plan_placement
+from .providers.base import ResourceKind
+from .providers.kaggle import KaggleKernelProvider
 from .db import (audit, recent_events, create_job, get_job, list_jobs,
                  queue_summary, cancel_queued_job, list_workers, list_execution_attempts)
 
@@ -48,8 +50,26 @@ async def kaggle_status():
       "connection":"not_checked","capabilities":{"authentication":"not_checked",
       "kernel_list":"available" if installed else "unavailable","kernel_status":"cli_supported" if installed else "unavailable",
       "kernel_logs":"cli_supported" if installed else "unavailable","kernel_push":"supported_but_not_enabled",
-      "quota":"not_verified","interactive_session_start_stop":"not_exposed_by_verified_cli_contract"},
+      "quota":"queryable_via_official_cli_not_checked","interactive_session_start_stop":"not_exposed_by_verified_cli_contract"},
       "message":"Run diagnostics to verify authentication. Quota and interactive session controls are not assumed."}
+
+
+@router.get("/kaggle/quota")
+async def kaggle_quota(resource: Literal["gpu", "tpu"] = Query("gpu")):
+    """Read weekly accelerator quota; unknown stays unknown if CLI/account data is unavailable."""
+    snapshot = await KaggleKernelProvider().read_quota(ResourceKind(resource))
+    return {
+        "provider": snapshot.provider,
+        "resource": snapshot.resource.value,
+        "verified": snapshot.confidence.value == "verified",
+        "confidence": snapshot.confidence.value,
+        "limit_hours": snapshot.limit_hours,
+        "used_hours": snapshot.consumed_hours,
+        "remaining_hours": snapshot.available_hours,
+        "refresh_at": snapshot.window_resets_at.isoformat() if snapshot.window_resets_at else None,
+        "observed_at": snapshot.observed_at.isoformat(),
+        "source": snapshot.source,
+    }
 
 @router.post("/kaggle/diagnostics")
 async def kaggle_diagnostics():
