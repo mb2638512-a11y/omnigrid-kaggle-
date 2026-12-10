@@ -23,6 +23,7 @@ from .db import (
     list_execution_attempts,
     list_jobs,
     mark_execution_attempt_submitted,
+    mark_execution_attempt_running,
     mark_worker_offline,
     release_scheduler_lease,
     renew_scheduler_lease,
@@ -35,8 +36,109 @@ LEASE_NAME = "omnigrid-scheduler"
 WORKER_ID = f"{os.getenv('OMNIGRID_WORKER_ID') or socket.gethostname()}-{uuid4().hex[:8]}"
 
 
+async def reconcile_active_attempts(holder_id: str, batch_size: int = 50) -> dict:
+    """Refresh active Kaggle kernels and atomically queue checkpointed continuations."""
+    summary = {"examined": 0, "running": 0, "completed": 0, "continued": 0, "failed": 0, "errors": 0}
+    if not settings.kaggle_dispatch_enabled:
+        return summary
+    provider = KaggleKernelProvider()
+    for job in list_jobs(200):
+        if job["state"] != "running" or summary["examined"] >= max(1, min(batch_size, 100)):
+            continue
+        attempts = list_execution_attempts(job["id"])
+        attempt = next((item for item in attempts if item["status"] in {"submitted", "running"}), None)
+        if not attempt or not attempt.get("provider_execution_id"):
+            continue
+        summary["examined"] += 1
+        try:
+            status = await provider.get_status(attempt["provider_execution_id"])
+            if status.state == "running":
+                mark_execution_attempt_running(attempt["id"])
+                summary["running"] += 1
+                continue
+            if status.state == "failed":
+                finish_execution_attempt(
+                    attempt["id"], "failed",
+                    error_message=status.message or "Kaggle kernel failed.",
+                )
+                summary["failed"] += 1
+                continue
+            if status.state != "completed":
+                continue
+
+            result_data = attempt.get("result") or {}
+            try:
+                collected = await provider.collect_outputs_with_control(
+                    attempt["provider_execution_id"]
+                )
+                result_data["artifacts"] = collected["artifacts"]
+                control = collected.get("control")
+                result_data["control"] = control
+                result_data.pop("artifact_collection_error", None)
+            except Exception as exc:
+                control = None
+                result_data["artifact_collection_error"] = str(exc)[:1000]
+
+            remaining = int(result_data.get("remaining_runtime_minutes") or 0)
+            expected_checkpoint = result_data.get("checkpoint_uri")
+            control_status = control.get("status") if isinstance(control, dict) else None
+            control_checkpoint = control.get("checkpoint_uri") if isinstance(control, dict) else None
+
+            if control_status == "checkpointed":
+                if (remaining > 0 and expected_checkpoint
+                        and control_checkpoint == expected_checkpoint
+                        and settings.kaggle_checkpointing_enabled):
+                    finish_execution_attempt(
+                        attempt["id"], "succeeded", result=result_data,
+                        job_state_override="queued",
+                    )
+                    summary["continued"] += 1
+                    audit("scheduler.kaggle.checkpointed", job["id"], {
+                        "attempt_id": attempt["id"],
+                        "remaining_runtime_minutes": remaining,
+                        "checkpoint_uri": expected_checkpoint,
+                    }, actor=holder_id)
+                else:
+                    finish_execution_attempt(
+                        attempt["id"], "failed",
+                        error_message="Checkpoint manifest or remaining runtime could not be verified.",
+                        result=result_data,
+                    )
+                    summary["failed"] += 1
+                continue
+
+            if control_status == "budget_exhausted":
+                finish_execution_attempt(
+                    attempt["id"], "failed",
+                    error_message="Kaggle session ended before the logical workload completed; runtime budget is exhausted.",
+                    result=result_data,
+                )
+                summary["failed"] += 1
+                continue
+
+            if remaining > 0 and control_status != "completed":
+                finish_execution_attempt(
+                    attempt["id"], "failed",
+                    error_message="Long-running Kaggle template ended without a valid continuation or completion manifest.",
+                    result=result_data,
+                )
+                summary["failed"] += 1
+                continue
+
+            finish_execution_attempt(
+                attempt["id"], "succeeded", result=result_data,
+            )
+            summary["completed"] += 1
+        except Exception as exc:
+            summary["errors"] += 1
+            audit("scheduler.kaggle.reconcile_error", job["id"], {
+                "attempt_id": attempt["id"], "error": str(exc)[:1000],
+            }, actor=holder_id)
+    return summary
+
+
 async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
-    """Submit only explicitly approved GPU/TPU jobs against verified Kaggle quota."""
+    """Submit only approved GPU/TPU sessions against verified quota."""
     enabled = settings.kaggle_dispatch_enabled and settings.kaggle_auto_dispatch_enabled
     summary = {"enabled": enabled, "examined": 0, "submitted": 0, "blocked": 0, "errors": 0}
     if not enabled:
@@ -62,17 +164,16 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             }, actor=holder_id)
             continue
         resource = ResourceKind(resource_value)
-        runtime = job.get("max_runtime_minutes")
-        max_runtime = (
+        total_runtime = job.get("max_runtime_minutes")
+        max_session = (
             settings.kaggle_max_tpu_minutes
             if resource == ResourceKind.TPU
             else settings.kaggle_max_cpu_gpu_minutes
         )
-        if not isinstance(runtime, int) or runtime <= 0 or runtime > max_runtime:
+        if not isinstance(total_runtime, int) or total_runtime <= 0:
             summary["blocked"] += 1
             audit("scheduler.dispatch_blocked", job["id"], {
-                "reason": "runtime_missing_or_over_session_cap",
-                "requested_minutes": runtime, "session_cap_minutes": max_runtime,
+                "reason": "finite_runtime_required",
             }, actor=holder_id)
             continue
         if job.get("max_cost_usd") != 0:
@@ -80,6 +181,26 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             audit("scheduler.dispatch_blocked", job["id"], {
                 "reason": "explicit_zero_dollar_budget_required",
             }, actor=holder_id)
+            continue
+
+        attempts = list_execution_attempts(job["id"])
+        active = next((item for item in attempts if item["status"] in
+                       {"prepared", "submitted", "running", "unknown"}), None)
+        if active and active["status"] in {"submitted", "running"}:
+            continue
+
+        remaining_runtime = total_runtime
+        checkpoint_uri = job.get("checkpoint_uri")
+        previous = attempts[0] if attempts else None
+        if previous and previous["status"] == "succeeded":
+            previous_result = previous.get("result") or {}
+            previous_control = previous_result.get("control") or {}
+            if previous_control.get("status") != "checkpointed":
+                continue
+            remaining_runtime = int(previous_result.get("remaining_runtime_minutes") or 0)
+            checkpoint_uri = previous_control.get("checkpoint_uri") or previous_result.get("checkpoint_uri")
+        if remaining_runtime <= 0:
+            summary["blocked"] += 1
             continue
 
         template_id = (
@@ -106,22 +227,31 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             except Exception:
                 quota_cache[resource] = None
         quota = quota_cache[resource]
-        required_hours = runtime / 60
-        if (quota is None or quota.confidence.value != "verified"
-                or quota.available_hours is None or quota.available_hours < required_hours):
+        if quota is None or quota.confidence.value != "verified" or quota.available_hours is None:
             summary["blocked"] += 1
             audit("scheduler.dispatch_blocked", job["id"], {
-                "reason": "quota_unknown_or_insufficient",
-                "required_hours": required_hours,
-                "available_hours": quota.available_hours if quota else None,
+                "reason": "quota_unknown",
             }, actor=holder_id)
             continue
 
-        attempts = list_execution_attempts(job["id"])
-        active = next((item for item in attempts if item["status"] in
-                       {"prepared", "submitted", "running", "unknown"}), None)
-        if active and active["status"] in {"submitted", "running"}:
+        available_minutes = int(quota.available_hours * 60)
+        session_runtime = min(remaining_runtime, max_session, available_minutes)
+        if session_runtime <= 0:
+            summary["blocked"] += 1
+            audit("scheduler.dispatch_blocked", job["id"], {
+                "reason": "quota_insufficient_for_minimum_session",
+                "quota_available_hours": quota.available_hours,
+            }, actor=holder_id)
             continue
+        if remaining_runtime > session_runtime and not settings.kaggle_checkpointing_enabled:
+            summary["blocked"] += 1
+            audit("scheduler.dispatch_blocked", job["id"], {
+                "reason": "multi_session_workload_requires_checkpointing",
+                "remaining_runtime_minutes": remaining_runtime,
+                "available_session_minutes": session_runtime,
+            }, actor=holder_id)
+            continue
+
         attempt_number = active["attempt_number"] if active else len(attempts) + 1
         idempotency_key = (
             active["provider_idempotency_key"]
@@ -129,10 +259,12 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
         )
         workload = WorkloadRequest(
             job_id=job["id"], resource=resource,
-            max_runtime_minutes=runtime, max_cost_usd=0,
-            checkpoint_uri=job.get("checkpoint_uri"),
+            max_runtime_minutes=session_runtime, max_cost_usd=0,
+            checkpoint_uri=checkpoint_uri,
             idempotency_key=idempotency_key, template_id=template_id,
             payload=job.get("payload") or {},
+            total_runtime_minutes=total_runtime,
+            remaining_runtime_minutes=remaining_runtime,
         )
         try:
             provider.validate_workload(workload)
@@ -144,22 +276,29 @@ async def dispatch_queued_jobs(holder_id: str, batch_size: int = 10) -> dict:
             }, actor=holder_id)
             continue
 
-        attempt, _ = create_execution_attempt(
-            job["id"], "kaggle", idempotency_key
-        )
+        attempt, _ = create_execution_attempt(job["id"], "kaggle", idempotency_key)
         dispatcher_id = f"{holder_id}:dispatch:{uuid4().hex}"
         claimed = claim_execution_attempt(attempt["id"], dispatcher_id)
         if claimed is None:
             continue
         try:
             execution = await provider.submit(workload)
+            submission_result = dict(execution.metadata or {})
+            submission_result.update({
+                "total_runtime_minutes": total_runtime,
+                "session_runtime_minutes": session_runtime,
+                "remaining_runtime_minutes": max(0, remaining_runtime - session_runtime),
+            })
             saved = mark_execution_attempt_submitted(
-                attempt["id"], execution.execution_id, worker_id=dispatcher_id
+                attempt["id"], execution.execution_id,
+                worker_id=dispatcher_id, result=submission_result,
             )
             summary["submitted"] += 1
             audit("scheduler.kaggle.submitted", job["id"], {
                 "attempt_id": attempt["id"],
                 "kernel_ref": execution.execution_id,
+                "session_runtime_minutes": session_runtime,
+                "remaining_runtime_minutes": max(0, remaining_runtime - session_runtime),
                 "quota_remaining_hours_at_submit": quota.available_hours,
             }, actor=holder_id)
         except Exception as exc:
