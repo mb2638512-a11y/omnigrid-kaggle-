@@ -50,6 +50,7 @@ def test_manual_dispatch_requires_verified_quota_and_marks_job_running(monkeypat
         assert workload.max_runtime_minutes == 30
         return ExecutionRef("kaggle", "test-owner/omnigrid-test-kernel", datetime.now(timezone.utc))
     monkeypatch.setattr(KaggleKernelProvider, "read_quota", verified_quota)
+    monkeypatch.setattr(KaggleKernelProvider, "validate_workload", lambda self, workload: True)
     monkeypatch.setattr(KaggleKernelProvider, "submit", submit)
 
     job_id = str(uuid4())
