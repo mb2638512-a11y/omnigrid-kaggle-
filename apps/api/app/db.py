@@ -481,7 +481,7 @@ def claim_execution_attempt(attempt_id: str, worker_id: str, lease_seconds: int 
     return serialize_attempt(result) if result else None
 
 
-def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str):
+def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str, worker_id: str | None = None):
     """Record provider acceptance and move the job to running atomically."""
     timestamp = now_iso()
     with connect() as conn:
@@ -492,6 +492,12 @@ def mark_execution_attempt_submitted(attempt_id: str, provider_execution_id: str
         ).mappings().first()
         if attempt is None:
             return None
+        if worker_id is not None and (
+            attempt["worker_id"] != worker_id
+            or not attempt["lease_expires_at"]
+            or attempt["lease_expires_at"] <= timestamp
+        ):
+            raise ValueError("Dispatcher lease was lost before provider acceptance was recorded")
         if attempt["status"] in {"submitted", "running"}:
             if attempt["provider_execution_id"] != provider_execution_id:
                 raise ValueError("Attempt already references a different provider execution")
@@ -546,7 +552,7 @@ def mark_execution_attempt_running(attempt_id: str):
 
 
 def finish_execution_attempt(attempt_id: str, status: str, error_message: str | None = None,
-                             result: dict | None = None):
+                             result: dict | None = None, worker_id: str | None = None):
     """Persist a terminal provider result and synchronize the parent job state."""
     if status not in {"succeeded", "failed", "cancelled", "unknown"}:
         raise ValueError("Unsupported terminal attempt status")
@@ -559,6 +565,12 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
         ).mappings().first()
         if attempt is None:
             return None
+        if worker_id is not None and (
+            attempt["worker_id"] != worker_id
+            or not attempt["lease_expires_at"]
+            or attempt["lease_expires_at"] <= timestamp
+        ):
+            raise ValueError("Dispatcher lease was lost before submission outcome was recorded")
         if attempt["status"] in {"succeeded", "failed", "cancelled"}:
             if attempt["status"] != status:
                 raise ValueError("A terminal execution attempt cannot change outcome")
