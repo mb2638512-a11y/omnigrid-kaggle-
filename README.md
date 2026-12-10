@@ -16,7 +16,7 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - Opt-in Kaggle GPU/TPU queue dispatcher in the leased scheduler; it requires both dispatch switches, verified quota, an operator-configured approved template/accelerator, a finite session-bounded runtime and an explicit zero-dollar job budget.
 - S3-compatible artifact store with MinIO in Docker Compose; completed Kaggle outputs are persisted on status reconciliation.
 - Short-lived signed checkpoint downloads and size-bounded signed checkpoint uploads for approved internet-enabled templates when a public HTTPS artifact endpoint is configured.
-- Automatic multi-session continuation for reviewed Kaggle templates that implement the OMNIGRID runtime protocol; scheduler reserves quota per session and resumes from the last verified checkpoint after a session completes.
+- Automatic multi-session continuation and failed-session recovery for reviewed Kaggle templates that implement the OMNIGRID runtime protocol; scheduler reserves quota per session and resumes from the last verified checkpoint when the provider makes outputs available.
 - A checkpoint-aware GPU reference template is included at `provider-templates/kaggle/example-gpu-checkpointed`; replace its placeholder step with framework-specific training and serialization code.
 - Kaggle runtime helper for template-managed checkpoint restore/upload, checkpoint intervals, and session-deadline awareness; templates must call its checkpoint API with their own serialization callback.
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
