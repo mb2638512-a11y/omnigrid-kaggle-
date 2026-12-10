@@ -1,12 +1,12 @@
 import json
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from threading import Lock
 
 from sqlalchemy import (
     Column, Float, Integer, MetaData, String, Table, Text, UniqueConstraint,
-    create_engine, select, update, func
+    create_engine, select, update, func, or_, and_
 )
 from sqlalchemy.engine import Engine
 
@@ -46,6 +46,17 @@ outbox_events = Table(
     Column("payload_json", Text, nullable=False),
     Column("created_at", String(40), nullable=False),
     Column("published_at", String(40)),
+    Column("locked_by", String(160)),
+    Column("locked_until", String(40)),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("last_error", Text),
+)
+scheduler_leases = Table(
+    "scheduler_leases", metadata,
+    Column("lease_name", String(120), primary_key=True),
+    Column("holder_id", String(160), nullable=False),
+    Column("expires_at", String(40), nullable=False),
+    Column("updated_at", String(40), nullable=False),
 )
 
 _engines: dict[str, Engine] = {}
@@ -113,7 +124,7 @@ def serialize_job(row):
 
 
 def create_job(job):
-    """Persist job and outbox notification atomically; idempotency survives concurrent retries."""
+    """Persist job and its outbox event atomically; duplicate intake returns the original job."""
     values = {
         "id": job["id"], "idempotency_key": job["idempotency_key"],
         "name": job["name"], "resource": job["resource"],
@@ -185,3 +196,96 @@ def cancel_queued_job(job_id):
         )
         row = conn.execute(select(jobs).where(jobs.c.id == job_id)).mappings().first()
     return serialize_job(row), result.rowcount == 1
+
+
+def acquire_scheduler_lease(lease_name: str, holder_id: str, ttl_seconds: int = 30) -> bool:
+    """Atomically acquire or renew a named lease; expired holders can be replaced."""
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    expires = (now + timedelta(seconds=max(1, min(ttl_seconds, 3600)))).isoformat()
+    values = {"lease_name": lease_name, "holder_id": holder_id,
+              "expires_at": expires, "updated_at": now_text}
+    with connect() as conn:
+        if conn.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        statement = insert(scheduler_leases).values(**values)
+        statement = statement.on_conflict_do_update(
+            index_elements=[scheduler_leases.c.lease_name],
+            set_={"holder_id": holder_id, "expires_at": expires, "updated_at": now_text},
+            where=or_(scheduler_leases.c.expires_at <= now_text,
+                      scheduler_leases.c.holder_id == holder_id),
+        ).returning(scheduler_leases.c.lease_name)
+        return conn.execute(statement).first() is not None
+
+
+def release_scheduler_lease(lease_name: str, holder_id: str) -> bool:
+    with connect() as conn:
+        result = conn.execute(
+            scheduler_leases.delete().where(
+                scheduler_leases.c.lease_name == lease_name,
+                scheduler_leases.c.holder_id == holder_id,
+            )
+        )
+    return result.rowcount == 1
+
+
+def claim_outbox_events(holder_id: str, limit: int = 20, lease_seconds: int = 60):
+    """Claim pending events with row locks on PostgreSQL and conditional updates on SQLite."""
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    locked_until = (now + timedelta(seconds=max(1, min(lease_seconds, 3600)))).isoformat()
+    claimed = []
+    with connect() as conn:
+        query = select(outbox_events).where(
+            outbox_events.c.published_at.is_(None),
+            or_(outbox_events.c.locked_until.is_(None),
+                outbox_events.c.locked_until <= now_text),
+        ).order_by(outbox_events.c.id).limit(max(1, min(limit, 100)))
+        if conn.dialect.name == "postgresql":
+            query = query.with_for_update(skip_locked=True)
+        candidates = conn.execute(query).mappings().all()
+        for candidate in candidates:
+            result = conn.execute(
+                update(outbox_events).where(
+                    outbox_events.c.id == candidate["id"],
+                    outbox_events.c.published_at.is_(None),
+                    or_(outbox_events.c.locked_until.is_(None),
+                        outbox_events.c.locked_until <= now_text),
+                ).values(
+                    locked_by=holder_id, locked_until=locked_until,
+                    attempts=outbox_events.c.attempts + 1,
+                ).returning(outbox_events)
+            ).mappings().first()
+            if result:
+                claimed.append(dict(result))
+    for event in claimed:
+        event["payload"] = json.loads(event.pop("payload_json"))
+    return claimed
+
+
+def acknowledge_outbox_event(event_id: int, holder_id: str) -> bool:
+    with connect() as conn:
+        result = conn.execute(
+            update(outbox_events).where(
+                outbox_events.c.id == event_id,
+                outbox_events.c.locked_by == holder_id,
+                outbox_events.c.published_at.is_(None),
+            ).values(published_at=now_iso(), locked_by=None, locked_until=None, last_error=None)
+        )
+    return result.rowcount == 1
+
+
+def retry_outbox_event(event_id: int, holder_id: str, error: str) -> bool:
+    with connect() as conn:
+        result = conn.execute(
+            update(outbox_events).where(
+                outbox_events.c.id == event_id,
+                outbox_events.c.locked_by == holder_id,
+                outbox_events.c.published_at.is_(None),
+            ).values(
+                locked_by=None, locked_until=None, last_error=error[:2000]
+            )
+        )
+    return result.rowcount == 1
