@@ -574,9 +574,9 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
     if status not in {"succeeded", "failed", "cancelled", "unknown"}:
         raise ValueError("Unsupported terminal attempt status")
     if job_state_override is not None and not (
-        status == "succeeded" and job_state_override == "queued"
+        status in {"succeeded", "failed"} and job_state_override == "queued"
     ):
-        raise ValueError("Only successful checkpointed attempts may requeue a job")
+        raise ValueError("Only checkpointed attempts may requeue a job")
     timestamp = now_iso()
     with connect() as conn:
         attempt = conn.execute(
@@ -595,7 +595,7 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
         if attempt["status"] in {"succeeded", "failed", "cancelled"}:
             if attempt["status"] != status:
                 raise ValueError("A terminal execution attempt cannot change outcome")
-            if status == "succeeded" and result is not None:
+            if status in {"succeeded", "failed"} and result is not None:
                 conn.execute(
                     update(execution_attempts).where(
                         execution_attempts.c.id == attempt_id
@@ -605,10 +605,15 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
                     )
                 )
                 if job_state_override == "queued":
+                    message = (
+                        "Checkpoint saved after a failed session; queued for recovery."
+                        if status == "failed"
+                        else "Checkpoint saved; queued for the next Kaggle session."
+                    )
                     conn.execute(
                         update(jobs).where(jobs.c.id == attempt["job_id"]).values(
                             state="queued",
-                            status_message="Checkpoint saved; queued for the next Kaggle session.",
+                            status_message=message,
                             updated_at=timestamp,
                         )
                     )
@@ -631,8 +636,11 @@ def finish_execution_attempt(attempt_id: str, status: str, error_message: str | 
                 "cancelled": "cancelled",
             }[status]
             message = (
-                "Checkpoint saved; queued for the next Kaggle session."
-                if job_state == "queued" else f"Execution {status}."
+                "Checkpoint saved after a failed session; queued for recovery."
+                if job_state == "queued" and status == "failed"
+                else "Checkpoint saved; queued for the next Kaggle session."
+                if job_state == "queued"
+                else f"Execution {status}."
             )
             conn.execute(
                 update(jobs).where(jobs.c.id == attempt["job_id"]).values(
