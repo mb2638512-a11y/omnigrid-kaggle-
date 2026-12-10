@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
-      - run: python -m compileall -q app migrations
+      - run: python -m compileall -q app migrations ../../provider-templates/kaggle/runtime
       - name: Verify Alembic has a single migration head
         run: alembic heads
       - name: Smoke-test SQLite migrations
