@@ -114,3 +114,40 @@ def test_checkpoint_download_url_is_short_lived_and_bucket_scoped(monkeypatch):
     assert url.endswith("ttl=3600")
     with pytest.raises(ValueError, match="configured S3 bucket"):
         store.presign_download("s3://other-bucket/checkpoints/model.bin")
+
+
+def test_private_minio_endpoint_cannot_be_used_for_remote_checkpoint_restore(monkeypatch):
+    import boto3
+
+    monkeypatch.setattr(settings, "artifact_s3_access_key", "test-access")
+    monkeypatch.setattr(settings, "artifact_s3_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "artifact_s3_endpoint_url", "http://minio:9000")
+    monkeypatch.setattr(settings, "artifact_public_endpoint_url", None)
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeS3())
+    store = S3ArtifactStore()
+    with pytest.raises(RuntimeError, match="externally reachable HTTPS"):
+        store.presign_download("s3://omnigrid-artifacts/checkpoints/model.bin")
+
+
+def test_public_https_endpoint_is_used_only_for_signed_checkpoint_urls(monkeypatch):
+    import boto3
+
+    monkeypatch.setattr(settings, "artifact_s3_access_key", "test-access")
+    monkeypatch.setattr(settings, "artifact_s3_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "artifact_s3_endpoint_url", "http://minio:9000")
+    monkeypatch.setattr(settings, "artifact_public_endpoint_url", "https://artifacts.example")
+    monkeypatch.setattr(settings, "artifact_s3_bucket", "omnigrid-artifacts")
+    clients = []
+
+    def fake_client(service, **kwargs):
+        clients.append(kwargs)
+        return FakeS3()
+
+    monkeypatch.setattr(boto3, "client", fake_client)
+    store = S3ArtifactStore()
+    assert clients[0]["endpoint_url"] == "http://minio:9000"
+    assert clients[1]["endpoint_url"] == "https://artifacts.example"
+    assert store.presign_download("s3://omnigrid-artifacts/checkpoints/model.bin").startswith(
+        "https://signed.example/"
+    )
