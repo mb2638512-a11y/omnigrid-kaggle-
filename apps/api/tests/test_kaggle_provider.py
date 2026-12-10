@@ -161,7 +161,7 @@ class FakeArtifactStore:
         self.calls = []
 
     def presign_download(self, uri, expires_in=900):
-        return "https://signed.example/checkpoint?ttl=900"
+        return f"https://signed.example/checkpoint?ttl={expires_in}"
 
     def upload_directory(self, directory, prefix):
         files = sorted(path.name for path in Path(directory).iterdir() if path.is_file())
@@ -196,6 +196,6 @@ def test_checkpoint_context_requires_reviewed_internet_enabled_template(monkeypa
     temp, _, workdir = provider._prepare_template(work)
     try:
         context = json.loads((workdir / "omnigrid-job.json").read_text())
-        assert context["checkpoint_download_url"] == "https://signed.example/checkpoint?ttl=900"
+        assert context["checkpoint_download_url"] == "https://signed.example/checkpoint?ttl=3600"
     finally:
         temp.cleanup()
