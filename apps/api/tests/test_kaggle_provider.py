@@ -268,6 +268,41 @@ def test_checkpoint_upload_context_injects_runtime_and_stable_checkpoint_uri(mon
         temp.cleanup()
 
 
+def test_long_kaggle_workload_requires_and_prepares_checkpoint_protocol(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    prepare_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(settings, "kaggle_checkpointing_enabled", True)
+    template = tmp_path / "templates" / "approved-cpu"
+    metadata_path = template / "kernel-metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata["enable_internet"] = True
+    metadata_path.write_text(json.dumps(metadata))
+    (template / "kernel.py").write_text(
+        "from omnigrid_runtime import OmniGridRuntime\n"
+        "runtime = OmniGridRuntime()\n"
+        "runtime.restore_checkpoint('state.bin')\n"
+        "runtime.prepare_continuation(save_state)\n"
+        "runtime.mark_completed()\n"
+    )
+    long_workload = replace(
+        workload(),
+        max_runtime_minutes=120,
+        total_runtime_minutes=240,
+        remaining_runtime_minutes=240,
+    )
+    provider = KaggleKernelProvider(FakeKaggleCLI(), store=FakeArtifactStore())
+    temp, _, workdir = provider._prepare_template(long_workload)
+    try:
+        context = json.loads((workdir / "omnigrid-job.json").read_text())
+        assert context["max_runtime_minutes"] == 120
+        assert context["total_runtime_minutes"] == 240
+        assert context["remaining_runtime_minutes"] == 240
+        assert context["checkpointing_enabled"] is True
+    finally:
+        temp.cleanup()
+
+
 def test_kaggle_quota_inconsistent_totals_remain_unknown():
     output = json.dumps([{
         "resource": "GPU", "used": "5h", "remaining": "25h", "total": "20h",
