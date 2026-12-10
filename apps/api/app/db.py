@@ -411,9 +411,6 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
     """Prepare a durable attempt; provider submission remains a separate explicit step."""
     from uuid import uuid4
     timestamp = now_iso()
-    lease_until = (datetime.now(timezone.utc) + timedelta(
-        seconds=max(5, min(lease_seconds, 3600))
-    )).isoformat()
     with connect() as conn:
         job = conn.execute(
             select(jobs).where(jobs.c.id == job_id).with_for_update()
@@ -450,7 +447,7 @@ def create_execution_attempt(job_id: str, provider: str, provider_idempotency_ke
             "attempt_number": (last_number or 0) + 1,
             "provider": provider, "provider_idempotency_key": provider_idempotency_key,
             "status": "prepared", "worker_id": worker_id,
-            "lease_expires_at": lease_until, "created_at": timestamp,
+            "lease_expires_at": None, "created_at": timestamp,
             "updated_at": timestamp,
         }
         conn.execute(execution_attempts.insert().values(**values))
