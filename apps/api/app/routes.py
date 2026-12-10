@@ -312,7 +312,16 @@ async def dispatch_job(job_id: str):
     )
     try:
         execution = await provider.submit(workload)
-        saved = mark_execution_attempt_submitted(attempt["id"], execution.execution_id, worker_id=dispatcher_id)
+        submission_result = dict(execution.metadata or {})
+        submission_result.update({
+            "total_runtime_minutes": job["max_runtime_minutes"],
+            "session_runtime_minutes": job["max_runtime_minutes"],
+            "remaining_runtime_minutes": 0,
+        })
+        saved = mark_execution_attempt_submitted(
+            attempt["id"], execution.execution_id,
+            worker_id=dispatcher_id, result=submission_result,
+        )
         audit("job.kaggle.submitted", job_id, {
             "attempt_id": attempt["id"], "kernel_ref": execution.execution_id,
             "quota_remaining_hours_at_submit": quota.available_hours,
@@ -359,15 +368,41 @@ async def refresh_job_attempt(job_id: str, attempt_id: str):
         result_data = attempt.get("result") or {}
         if not result_data.get("artifact_collection_complete"):
             try:
-                result_data["artifacts"] = await KaggleKernelProvider().collect_outputs(
+                collected = await KaggleKernelProvider().collect_outputs_with_control(
                     attempt["provider_execution_id"]
                 )
+                result_data["artifacts"] = collected["artifacts"]
+                result_data["control"] = collected.get("control")
                 result_data["artifact_collection_complete"] = True
                 result_data.pop("artifact_collection_error", None)
             except Exception as exc:
                 result_data["artifact_collection_complete"] = False
                 result_data["artifact_collection_error"] = str(exc)[:1000]
-            attempt = finish_execution_attempt(attempt_id, "succeeded", result=result_data)
+            control = result_data.get("control") or {}
+            remaining = int(result_data.get("remaining_runtime_minutes") or 0)
+            if control.get("status") == "checkpointed" and remaining > 0:
+                if (settings.kaggle_checkpointing_enabled
+                        and control.get("checkpoint_uri") == result_data.get("checkpoint_uri")):
+                    attempt = finish_execution_attempt(
+                        attempt_id, "succeeded", result=result_data,
+                        job_state_override="queued",
+                    )
+                else:
+                    attempt = finish_execution_attempt(
+                        attempt_id, "failed",
+                        error_message="Checkpoint manifest or remaining runtime could not be verified.",
+                        result=result_data,
+                    )
+            elif control.get("status") == "budget_exhausted" or (
+                remaining > 0 and control.get("status") != "completed"
+            ):
+                attempt = finish_execution_attempt(
+                    attempt_id, "failed",
+                    error_message="Kaggle session ended without a valid continuation or completion manifest.",
+                    result=result_data,
+                )
+            else:
+                attempt = finish_execution_attempt(attempt_id, "succeeded", result=result_data)
     elif status.state == "failed":
         attempt = finish_execution_attempt(attempt_id, "failed", error_message=status.message)
     return {"job_id": job_id, "attempt": attempt, "provider_status": status.state,
