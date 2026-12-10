@@ -7,7 +7,7 @@ from alembic import command
 from alembic.config import Config
 
 from app.config import settings
-from app.db import audit, create_job, get_job, queue_summary, connect, outbox_events, select
+from app.db import (audit, create_job, get_job, queue_summary, connect, outbox_events, select, create_execution_attempt, list_execution_attempts)
 
 
 @pytest.mark.skipif(
@@ -51,6 +51,13 @@ def test_postgres_migrations_persistence_outbox_and_idempotency(monkeypatch):
         ).mappings().all()
     assert len(events) == 1
     assert events[0]["event_type"] == "job.accepted"
+
+    attempt, attempt_created = create_execution_attempt(
+        first["id"], "test-provider", f"postgres-attempt-{uuid4()}", worker_id="ci-worker"
+    )
+    assert attempt_created is True
+    assert attempt["status"] == "prepared"
+    assert len(list_execution_attempts(first["id"])) == 1
 
     audit("test.postgres.integration", first["id"], {"verified": True})
     assert queue_summary()["queued"] >= 1
