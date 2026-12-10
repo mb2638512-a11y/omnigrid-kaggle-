@@ -314,6 +314,18 @@ def test_long_kaggle_workload_requires_and_prepares_checkpoint_protocol(monkeypa
         temp.cleanup()
 
 
+def test_kaggle_quota_mismatched_used_and_remaining_is_unknown():
+    output = json.dumps([{
+        "resource": "GPU", "used": "5h", "remaining": "24h", "total": "30h",
+        "refreshAt": "2026-12-15T00:00:00+00:00",
+    }])
+    snapshot = asyncio.run(
+        KaggleKernelProvider(FakeKaggleCLI(quota_output=output)).read_quota(ResourceKind.GPU)
+    )
+    assert snapshot.confidence == QuotaConfidence.UNKNOWN
+    assert snapshot.available_hours is None
+
+
 def test_kaggle_quota_inconsistent_totals_remain_unknown():
     output = json.dumps([{
         "resource": "GPU", "used": "5h", "remaining": "25h", "total": "20h",
