@@ -1,0 +1,72 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+
+from app.config import settings
+from app.db import (
+    create_execution_attempt,
+    create_job,
+    finish_execution_attempt,
+    get_job,
+    init_db,
+    list_execution_attempts,
+    mark_execution_attempt_submitted,
+)
+
+
+def test_attempt_lifecycle_is_idempotent_and_updates_job_atomically(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "attempts.sqlite3"))
+    init_db()
+
+    job_id = str(uuid4())
+    create_job({
+        "id": job_id,
+        "idempotency_key": f"attempt-test-{job_id}",
+        "name": "attempt-lifecycle",
+        "resource": "cpu",
+        "payload": {"artifact_uri": "s3://test/input"},
+        "max_runtime_minutes": 10,
+        "max_cost_usd": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    key = f"omnigrid:{job_id}:attempt:1"
+    attempt, created = create_execution_attempt(
+        job_id, "kaggle", key, worker_id="worker-test"
+    )
+    assert created is True
+    assert attempt["status"] == "prepared"
+    assert get_job(job_id)["state"] == "queued"
+
+    duplicate, duplicate_created = create_execution_attempt(
+        job_id, "kaggle", key, worker_id="another-worker"
+    )
+    assert duplicate_created is False
+    assert duplicate["id"] == attempt["id"]
+
+    submitted = mark_execution_attempt_submitted(attempt["id"], "owner/kernel-slug")
+    assert submitted["status"] == "submitted"
+    assert get_job(job_id)["state"] == "running"
+
+    finished = finish_execution_attempt(
+        attempt["id"], "succeeded", result={"output_uri": "s3://test/output"}
+    )
+    assert finished["status"] == "succeeded"
+    assert get_job(job_id)["state"] == "completed"
+    assert len(list_execution_attempts(job_id)) == 1
+
+    # Replaying the same terminal result is safe; changing it is rejected.
+    replay = finish_execution_attempt(attempt["id"], "succeeded")
+    assert replay["status"] == "succeeded"
+    with pytest.raises(ValueError):
+        finish_execution_attempt(attempt["id"], "failed")
+
+
+def test_attempt_cannot_be_created_for_missing_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "database_url", None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "missing.sqlite3"))
+    init_db()
+    with pytest.raises(ValueError, match="does not exist"):
+        create_execution_attempt("missing-job", "kaggle", "idempotency-key")
