@@ -37,6 +37,9 @@ class FakeKaggleCLI:
             assert metadata["is_private"] is True
             assert metadata["id"].startswith("test-owner/omnigrid-")
             assert (folder / metadata["code_file"]).is_file()
+            job_context = json.loads((folder / "omnigrid-job.json").read_text())
+            assert job_context["parameters"] == {"input_uri": "s3://test/input"}
+            assert job_context["output_prefix"].startswith("kaggle/test-owner/")
             return CommandResult(True, 0, "pushed", "")
         if args[:2] == ["kernels", "status"]:
             return CommandResult(True, 0, "Kernel is currently running", "")
@@ -57,6 +60,7 @@ def workload(template_id="approved-cpu"):
         max_cost_usd=0,
         idempotency_key="attempt-unique-key",
         template_id=template_id,
+        payload={"input_uri": "s3://test/input"},
     )
 
 
