@@ -1,55 +1,54 @@
 # OMNIGRID Kaggle
 
-A responsive, cross-device control plane for authorized compute workloads. Kaggle is the first provider adapter target; the product architecture is provider-neutral.
+A responsive, cross-device control plane for authorized compute workloads. Kaggle is the first provider adapter target; the architecture is provider-neutral.
 
 ## Product objective
 
-Submit a workload once. OMNIGRID should validate its resource needs and budget, select an eligible provider, persist execution state, monitor workers, checkpoint recoverable work, and resume or queue jobs as capacity changes.
+Submit a workload once. OMNIGRID should validate resource needs and budget, select eligible provider capacity, persist execution state, monitor workers, checkpoint recoverable work, and resume or queue jobs as capacity changes.
 
-"24/7" refers to a continuously available control plane and durable job management. It does not make Kaggle free compute unlimited. Continuous compute that requires guaranteed capacity needs authorized paid/reserved resources or user-owned hardware.
+"24/7" means the control plane and durable job management can remain available. It does not make Kaggle free compute unlimited. Guaranteed continuous compute requires authorized paid/reserved capacity or user-owned hardware.
 
 ## Current implementation
 
-- Responsive Next.js dashboard reads provider diagnostics and persisted job queue state from the API.
-- FastAPI Kaggle diagnostics, own-kernel listing, status, and logs.
-- SQLAlchemy database layer supports PostgreSQL and SQLite; Docker Compose starts PostgreSQL 16 by default.
-- Alembic initial schema migration runs automatically before the API container starts.
-- Durable job intake with unique idempotency keys, list/detail, and queued-job cancellation.
-- CI checks SQLite migrations and PostgreSQL migration/persistence integration.
-- Provider-neutral CPU/GPU/TPU contracts, quota confidence model, capacity math, and warm-standby rotation policy.
+- Responsive Next.js dashboard and FastAPI control plane.
+- Kaggle CLI diagnostics, own-kernel listing, status, and logs (read-only).
+- SQLAlchemy database layer with PostgreSQL and SQLite support.
+- Alembic migrations: audit/jobs schema, transactional outbox, and scheduler leases.
+- Job intake atomically writes the job and its outbox event; duplicate requests converge on one idempotent record.
+- Outbox worker primitives: bounded claims, ownership, expiry, retry, and acknowledgement.
+- Scheduler lease primitives: exclusive named lease, renewal, expiry and owner-only release.
+- Provider-neutral CPU/GPU/TPU contracts and warm-standby rotation policy.
+- CI migration and PostgreSQL/API/scheduler tests plus Next.js production build.
 
 ## Not implemented yet
 
-- Transactional outbox, distributed scheduler leases, backups/restore and production database operations.
-- Live Kaggle notebook push/run lifecycle and actual account quota discovery.
-- Provider dispatch/scheduler and worker heartbeat.
-- Checkpoint upload/restore and real traffic cutover.
-- User authentication, tenant isolation, public API hardening.
-- A non-Kaggle provider adapter and production deployment.
+- Active background scheduler/event consumer or provider dispatch.
+- Live Kaggle execution lifecycle and account quota discovery.
+- Worker registration/heartbeat, fencing, checkpoint/restore, and traffic cutover.
+- Full user authentication, tenant isolation, production BFF, backup/restore operations.
+- Additional provider adapters and production deployment.
 
-The dashboard and API must not be presented as a live compute execution service until those capabilities are implemented and tested.
+The current queue and outbox are durable foundations, not a live compute execution service. No provider execution is enabled.
 
 ## Architecture
 
-- `apps/web`: Next.js App Router responsive PWA.
+- `apps/web`: Next.js responsive PWA.
 - `apps/api`: FastAPI control plane.
 - `apps/api/migrations`: Alembic schema migrations.
 - `apps/api/app/providers`: provider-neutral adapter contracts.
-- `docs/24-7-compute-architecture.md`: target system design and acceptance criteria.
-- `docs/workload-queue.md`: current job API contract and limitations.
-- Docker Compose: PostgreSQL 16, API, and web development services.
+- `docs/24-7-compute-architecture.md`: target architecture.
+- `docs/workload-queue.md`: queue, outbox, and scheduler lease behavior.
 
 ## Local development
 
 1. Copy `.env.example` to `.env`.
-2. Set a non-default `POSTGRES_PASSWORD` for your local database.
+2. Set a strong local `POSTGRES_PASSWORD`.
 3. Configure Kaggle credentials only in the API host environment.
-4. Run `docker compose up --build`; Alembic applies the database schema before API startup.
-5. Open `http://localhost:3000`; API docs are at `http://localhost:8000/docs`.
-6. Confirm `GET /health`, inspect `GET /api/v1/kaggle/status`, and submit a metadata-only test job using `POST /api/v1/jobs`.
+4. Run `docker compose up --build`.
+5. Open `http://localhost:3000`; API docs: `http://localhost:8000/docs`.
 
-Do not expose the current API publicly. It does not yet have full authentication or tenant isolation.
+Do not expose the current API publicly; full authentication and tenant isolation are not complete.
 
-## Reality and safety
+## Safety and capacity
 
-Use documented provider APIs and authorized account operations only. Never bypass quotas, cycle accounts to evade limits, or rely on undocumented interactive session controls. Unknown quota remains unknown. No paid resource may be enabled without explicit approval.
+Use documented provider APIs and authorized account operations only. Never bypass quotas or rely on undocumented interactive session controls. Unknown quota remains unknown. No paid resource is enabled without explicit approval.
