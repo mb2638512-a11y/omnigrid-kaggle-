@@ -24,6 +24,19 @@ def test_kaggle_status_is_honest_about_unverified_capabilities():
     assert body["capabilities"]["interactive_session_start_stop"] == "not_exposed_by_verified_cli_contract"
 
 
+def test_kaggle_status_exposes_guarded_auto_dispatch_configuration(monkeypatch):
+    monkeypatch.setattr(settings, "kaggle_dispatch_enabled", True)
+    monkeypatch.setattr(settings, "kaggle_auto_dispatch_enabled", True)
+    monkeypatch.setattr(settings, "kaggle_gpu_template_id", "approved-gpu")
+    monkeypatch.setattr(settings, "kaggle_gpu_accelerator", "NVIDIA Tesla T4")
+    response = client.get("/api/v1/kaggle/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["auto_dispatch_enabled"] is True
+    assert body["approved_templates_configured"]["gpu"] is True
+    assert body["capabilities"]["automatic_scheduler"] == "enabled"
+
+
 def test_kernel_reference_validation():
     response = client.get("/api/v1/kaggle/kernels/not-valid/status/extra")
     assert response.status_code in (404, 422)
