@@ -126,19 +126,23 @@ class KaggleKernelProvider:
         code_path = (template / code_file).resolve(strict=True)
         if template not in code_path.parents or not code_path.is_file():
             raise ValueError("code_file must resolve inside the approved template")
-        session_cap = (
-            settings.kaggle_max_tpu_minutes
-            if workload.resource == ResourceKind.TPU
-            else settings.kaggle_max_cpu_gpu_minutes
-        )
         total_runtime = workload.total_runtime_minutes or workload.max_runtime_minutes
-        if total_runtime and total_runtime > session_cap:
+        remaining_runtime = workload.remaining_runtime_minutes or total_runtime
+        needs_checkpoint_protocol = bool(
+            workload.checkpoint_uri
+            or (remaining_runtime and workload.max_runtime_minutes
+                and remaining_runtime > workload.max_runtime_minutes)
+        )
+        if needs_checkpoint_protocol:
             if not settings.kaggle_checkpointing_enabled:
                 raise ValueError("Multi-session Kaggle workloads require checkpointing to be enabled")
             if metadata.get("enable_internet") is not True:
                 raise ValueError("Multi-session workloads require an approved internet-enabled template")
             template_source = code_path.read_text(encoding="utf-8", errors="replace")
-            required_protocol = ("OmniGridRuntime", "prepare_continuation", "mark_completed")
+            required_protocol = (
+                "OmniGridRuntime", "restore_checkpoint",
+                "prepare_continuation", "mark_completed",
+            )
             if any(marker not in template_source for marker in required_protocol):
                 raise ValueError("Long-running template must implement the OMNIGRID checkpoint continuation protocol")
         checkpoint_download_url = None
