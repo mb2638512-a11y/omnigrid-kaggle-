@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-RUNTIME_PATH = Path(__file__).resolve().parents[2] / "provider-templates" / "kaggle" / "runtime" / "omnigrid_runtime.py"
+RUNTIME_PATH = Path(__file__).resolve().parents[3] / "provider-templates" / "kaggle" / "runtime" / "omnigrid_runtime.py"
 
 
 def load_runtime_module():
