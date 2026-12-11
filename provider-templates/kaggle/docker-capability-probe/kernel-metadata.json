@@ -1,0 +1,14 @@
+{
+  "id": "example-owner/omnigrid-docker-capability-probe",
+  "title": "OMNIGRID Kaggle Docker Capability Probe",
+  "code_file": "probe.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
