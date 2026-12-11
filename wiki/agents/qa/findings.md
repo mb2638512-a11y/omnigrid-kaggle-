@@ -3,7 +3,7 @@ type: qa-findings
 agent: qa
 status: active
 createdAt: 2026-12-11T00:43:19.180Z
-updatedAt: 2026-12-11T00:54:29.048Z
+updatedAt: 2026-12-11T00:57:33.340Z
 tags: []
 ---
 
@@ -42,4 +42,14 @@ Append-only log of findings across QA runs. Most-recent appended at bottom.
   - Suggested fix: Add right-side padding and a subtle horizontal-scroll affordance, or reduce mobile gaps/padding enough for all five links to fit at 390px.
 - [MEDIUM/visual] Development overlay still overlaps mobile dashboard content (route: /)
   - Suggested fix: Serve the preview with a production Next.js build to remove development-only overlays and messages.
+- [INFO/console] No uncaught JavaScript errors or failed application requests were observed (route: /)
+
+## Run 3ec25982-7b26-47eb-a405-9f01f8c3c68c — 2026-12-11T00:57:33.340Z
+
+- [INFO/visual] 390px mobile navigation now wraps without clipping or horizontal overflow (route: /)
+- [INFO/flow] Dashboard still renders connected backend state after the navigation change (route: /)
+- [INFO/api] Same-origin provider, jobs, workers, quota, and capacity routes remain healthy (route: /)
+- [INFO/console] Icon and manifest metadata load without favicon failures (route: /)
+- [MEDIUM/visual] Development overlay continues to overlap mobile dashboard content (route: /)
+  - Suggested fix: Serve the preview with a production Next.js build to remove the development overlay and development-only console message.
 - [INFO/console] No uncaught JavaScript errors or failed application requests were observed (route: /)
