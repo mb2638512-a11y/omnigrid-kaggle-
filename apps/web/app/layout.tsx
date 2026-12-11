@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "OMNIGRID — Kaggle Compute Control",
   description: "A cross-device control center for Kaggle compute workloads.",
   applicationName: "OMNIGRID",
+  icons: { icon: "/icon.svg", shortcut: "/icon.svg" },
 };
 
 export const viewport: Viewport = {

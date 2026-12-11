@@ -122,7 +122,7 @@ services:
       - web-node-modules:/workspace/node_modules
     command: sh -c "npm install && npm run dev"
     environment:
-      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+      OMNIGRID_API_INTERNAL_URL: ${OMNIGRID_API_INTERNAL_URL:-http://api:8000}
     ports:
       - "3000:3000"
     depends_on:

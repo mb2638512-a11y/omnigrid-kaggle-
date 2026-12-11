@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+const API = process.env.NEXT_PUBLIC_API_BASE_URL || "";
 type KaggleStatus = { cli_installed: boolean; credentials_configured: boolean; message?: string };
 type Job = { id: string; name: string; resource: string; state: string; status_message: string; created_at: string };
 type Queue = { queued: number; running: number; completed: number; failed: number };
