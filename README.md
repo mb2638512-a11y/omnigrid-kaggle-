@@ -68,3 +68,5 @@ start a daemon, or bypass Kaggle restrictions. See
 [Docker capability verification](docs/kaggle-docker-capability.md) for verdicts
 and the production acceptance checklist. A passing smoke test alone is not
 proof of persistent, public, multi-tenant hosting.
+
+The web dashboard calls the same-origin `/api/v1` routes; the Next.js server proxies these to the API container using `OMNIGRID_API_INTERNAL_URL` (default in Compose: `http://api:8000`). Do not set `NEXT_PUBLIC_API_BASE_URL` to `localhost` for container deployments.
