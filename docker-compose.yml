@@ -1,15 +1,96 @@
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: omnigrid
+      POSTGRES_USER: omnigrid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-omnigrid-change-me}
+    volumes:
+      - omnigrid-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omnigrid -d omnigrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-omnigrid}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-change-me}
+    volumes:
+      - omnigrid-artifacts:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    restart: unless-stopped
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-c"]
+    command: >-
+      until mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 2; done;
+      mc mb --ignore-existing local/omnigrid-artifacts
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-omnigrid}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-change-me}
+    restart: "no"
+
   api:
     build: ./apps/api
-    env_file: .env
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://omnigrid:${POSTGRES_PASSWORD:-local-omnigrid-change-me}@db:5432/omnigrid
+      OMNIGRID_ARTIFACT_ENDPOINT_URL: ${OMNIGRID_ARTIFACT_ENDPOINT_URL:-http://minio:9000}
+      OMNIGRID_ARTIFACT_ACCESS_KEY: ${OMNIGRID_ARTIFACT_ACCESS_KEY:-omnigrid}
+      OMNIGRID_ARTIFACT_SECRET_KEY: ${OMNIGRID_ARTIFACT_SECRET_KEY:-local-minio-change-me}
+      OMNIGRID_ARTIFACT_BUCKET: ${OMNIGRID_ARTIFACT_BUCKET:-omnigrid-artifacts}
+      KAGGLE_KERNEL_TEMPLATE_ROOT: /opt/omnigrid/provider-templates/kaggle
+    volumes:
+      - ./provider-templates/kaggle:/opt/omnigrid/provider-templates/kaggle:ro
     ports:
       - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     restart: unless-stopped
+
+  worker:
+    build: ./apps/api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://omnigrid:${POSTGRES_PASSWORD:-local-omnigrid-change-me}@db:5432/omnigrid
+      OMNIGRID_WORKER_ID: omnigrid-scheduler
+      OMNIGRID_ARTIFACT_ENDPOINT_URL: ${OMNIGRID_ARTIFACT_ENDPOINT_URL:-http://minio:9000}
+      OMNIGRID_ARTIFACT_ACCESS_KEY: ${OMNIGRID_ARTIFACT_ACCESS_KEY:-omnigrid}
+      OMNIGRID_ARTIFACT_SECRET_KEY: ${OMNIGRID_ARTIFACT_SECRET_KEY:-local-minio-change-me}
+      OMNIGRID_ARTIFACT_BUCKET: ${OMNIGRID_ARTIFACT_BUCKET:-omnigrid-artifacts}
+    command: ["python", "-m", "app.worker", "--interval", "10"]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     image: node:22-alpine
     working_dir: /workspace
     volumes:
       - ./apps/web:/workspace
+      - web-node-modules:/workspace/node_modules
     command: sh -c "npm install && npm run dev"
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
@@ -17,3 +98,9 @@ services:
       - "3000:3000"
     depends_on:
       - api
+    restart: unless-stopped
+
+volumes:
+  omnigrid-postgres:
+  omnigrid-artifacts:
+  web-node-modules:
