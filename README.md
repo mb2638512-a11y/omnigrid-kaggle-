@@ -55,3 +55,16 @@ Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from
 10. Open http://localhost:3000; API docs: http://localhost:8000/docs. MinIO console: http://localhost:9001.
 
 The Compose worker polls the durable outbox every 10 seconds. Worker liveness is available at /api/v1/scheduler/workers. Quota endpoints: `/api/v1/kaggle/quota?resource=cpu`, `?resource=gpu`, and `?resource=tpu`. Weekly coverage report: `/api/v1/kaggle/capacity`. Do not expose the current API publicly; multi-user authentication and tenant isolation are not complete.
+
+
+## Kaggle Docker capability gate
+
+Before treating Kaggle as a Docker hosting runtime, OMNIGRID must run the
+reviewed private diagnostic template at
+`provider-templates/kaggle/docker-capability-probe`. It checks for a Docker
+CLI, a reachable daemon, and (only when a small test image is already cached)
+one constrained no-network container execution. It does not install Docker,
+start a daemon, or bypass Kaggle restrictions. See
+[Docker capability verification](docs/kaggle-docker-capability.md) for verdicts
+and the production acceptance checklist. A passing smoke test alone is not
+proof of persistent, public, multi-tenant hosting.
