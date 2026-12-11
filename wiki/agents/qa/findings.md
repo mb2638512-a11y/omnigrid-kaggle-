@@ -3,7 +3,7 @@ type: qa-findings
 agent: qa
 status: active
 createdAt: 2026-12-11T00:43:19.180Z
-updatedAt: 2026-12-11T00:47:16.998Z
+updatedAt: 2026-12-11T00:54:29.048Z
 tags: []
 ---
 
@@ -32,3 +32,14 @@ Append-only log of findings across QA runs. Most-recent appended at bottom.
 - [LOW/visual] Mobile navigation still clips the Settings label at 390px (route: /)
   - Suggested fix: Add end padding and a horizontal overflow affordance, or collapse narrow navigation into a menu.
 - [INFO/console] No uncaught browser errors or failed application requests were observed (route: /)
+
+## Run d8f848be-c9f9-4db1-9c8c-8887174534bf — 2026-12-11T00:54:29.048Z
+
+- [INFO/api] All requested same-origin APIs return HTTP 200 application/json (route: /)
+- [INFO/flow] Dashboard reaches API CONNECTED and renders returned backend state (route: /)
+- [INFO/visual] Icon and manifest metadata are valid and load successfully (route: /)
+- [LOW/visual] 390px navigation still initially crops the end of Settings despite corrected flex sizing (route: /)
+  - Suggested fix: Add right-side padding and a subtle horizontal-scroll affordance, or reduce mobile gaps/padding enough for all five links to fit at 390px.
+- [MEDIUM/visual] Development overlay still overlaps mobile dashboard content (route: /)
+  - Suggested fix: Serve the preview with a production Next.js build to remove development-only overlays and messages.
+- [INFO/console] No uncaught JavaScript errors or failed application requests were observed (route: /)
