@@ -43,7 +43,7 @@ h1{font-size:clamp(27px,4vw,42px);letter-spacing:-.045em;margin:9px 0 8px}
 .mono{font-family:'DM Mono',monospace}
 .footer{color:#718096;font-size:10px;margin-top:28px;line-height:1.6}
 @media(max-width:900px){.sidebar{width:205px}.metric{grid-column:span 6}.wide{grid-column:span 12}.narrow{grid-column:span 12}}
-@media(max-width:620px){.shell{display:block}.sidebar{width:100%;padding:14px 16px;border-right:0;border-bottom:1px solid var(--line)}.nav{display:flex;overflow:auto;margin-top:14px;gap:5px}.nav a{white-space:nowrap;padding:9px}.side-note{display:none}.main{padding:23px 15px 36px}.topbar{margin-bottom:25px}.metric{grid-column:span 6}.metric-value{font-size:22px}.card{padding:15px}.pill{display:none}}
+@media(max-width:620px){.shell{display:block}.sidebar{width:100%;padding:14px 16px;border-right:0;border-bottom:1px solid var(--line)}.nav{display:flex;overflow:auto;margin-top:14px;gap:5px}.nav a{white-space:nowrap;padding:9px;flex:0 0 auto}.side-note{display:none}.main{padding:23px 15px 36px}.topbar{margin-bottom:25px}.metric{grid-column:span 6}.metric-value{font-size:22px}.card{padding:15px}.pill{display:none}}
 
 
 .hero-row{display:flex;align-items:flex-end;justify-content:space-between;gap:18px}

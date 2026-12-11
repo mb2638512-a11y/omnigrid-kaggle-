@@ -3,7 +3,7 @@ type: qa-findings
 agent: qa
 status: active
 createdAt: 2026-12-11T00:43:19.180Z
-updatedAt: 2026-12-11T00:43:19.180Z
+updatedAt: 2026-12-11T00:47:16.998Z
 tags: []
 ---
 
@@ -22,3 +22,13 @@ Append-only log of findings across QA runs. Most-recent appended at bottom.
 - [LOW/console] Preview requests a missing favicon on initial load (route: /)
   - Suggested fix: Reference /icon.svg as the favicon in metadata or provide /public/favicon.ico.
 - [INFO/a11y] Primary page structure and controls expose usable accessible names (route: /)
+
+## Run afe1ac5e-2746-406c-a7ca-51bc05db42ce — 2026-12-11T00:47:16.998Z
+
+- [INFO/api] Same-origin API proxy now returns valid JSON for provider, jobs, and scheduler workers (route: /)
+- [INFO/flow] Dashboard loads connected API state and manual refresh completes successfully (route: /)
+- [MEDIUM/visual] Development tooling remains exposed and overlaps the mobile dashboard (route: /)
+  - Suggested fix: Serve the preview with a production Next.js build so development overlays and development-only console output are absent.
+- [LOW/visual] Mobile navigation still clips the Settings label at 390px (route: /)
+  - Suggested fix: Add end padding and a horizontal overflow affordance, or collapse narrow navigation into a menu.
+- [INFO/console] No uncaught browser errors or failed application requests were observed (route: /)
