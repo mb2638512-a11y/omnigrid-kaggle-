@@ -663,3 +663,72 @@ async def test_oci_job_delete_requires_confirmation():
     provider = OCIDataScienceProvider(compartment_id="ocid1.compartment.oc1..c1", client=FakeOCIClient())
     with pytest.raises(PermissionError):
         await provider.delete_job("ocid1.datasciencejob.oc1..job1")
+
+
+
+@pytest.mark.asyncio
+async def test_colab_enterprise_runtime_controls_and_compute_quotas():
+    from app.providers.colab_enterprise import ColabEnterpriseProvider
+
+    calls = []
+
+    def ai_handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(200, json={
+                "name": "projects/proj-1/locations/us-central1/notebookRuntimes/runtime-1",
+                "state": "PROVISIONING",
+            })
+        return httpx.Response(200, json={"name": "runtime-1", "state": "RUNNING"})
+
+    def compute_handler(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"quotas": [
+            {"metric": "NVIDIA_T4_GPUS", "limit": 8, "usage": 2},
+            {"metric": "GPU_ALL_REGIONS", "limit": 16, "usage": 2},
+        ]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(ai_handler),
+                               base_url="https://us-central1-aiplatform.googleapis.com")
+    compute_client = httpx.AsyncClient(transport=httpx.MockTransport(compute_handler),
+                                       base_url="https://compute.googleapis.com")
+    provider = ColabEnterpriseProvider(
+        "google-oauth", "proj-1", "us-central1",
+        client=client, compute_client=compute_client,
+    )
+    request = WorkloadRequest(
+        job_id="ce-runtime-1", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=5.0,
+        payload={
+            "paid_compute_approved": True, "estimated_total_usd": 2.0,
+            "runtime_body": {"notebookRuntimeTemplate": "projects/proj-1/locations/us-central1/notebookRuntimeTemplates/tpl-1"},
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id.endswith("/runtime-1")
+    assert (await provider.get_status(ref.execution_id)).state == "running"
+    assert await provider.cancel(ref.execution_id) is True
+    quotas = await provider.get_compute_quotas()
+    assert quotas["regional"][0]["metric"] == "NVIDIA_T4_GPUS"
+    assert quotas["global"][0]["metric"] == "NVIDIA_T4_GPUS"
+    assert any(path.endswith(":stop") for method, path in calls if method == "POST")
+    await client.aclose()
+    await compute_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_colab_enterprise_runtime_delete_requires_confirmation():
+    from app.providers.colab_enterprise import ColabEnterpriseProvider
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={})
+    ), base_url="https://us-central1-aiplatform.googleapis.com")
+    compute_client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={})
+    ), base_url="https://compute.googleapis.com")
+    provider = ColabEnterpriseProvider("token", "project", "us-central1",
+                                       client=client, compute_client=compute_client)
+    with pytest.raises(PermissionError):
+        await provider.delete_runtime("runtime-1")
+    await client.aclose()
+    await compute_client.aclose()
