@@ -201,7 +201,7 @@ class ColabMCPProvider:
             )
             if response.status_code >= 400 and response.status_code != 409:
                 raise RuntimeError(f"Colab directory create HTTP {response.status_code}: {response.text[:1000]}")
-            result = response.json() if response.content else {}
+            result = response.json() if response.status_code != 409 and response.content else {}
         return result
 
     async def upload_file_chunked(self, runtime_name: str, path: str, content: bytes):
