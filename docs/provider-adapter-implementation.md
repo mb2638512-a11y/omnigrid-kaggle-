@@ -7,6 +7,7 @@ Snapshot: 2026-12-12.
 | Provider | Module | Implemented control surface | Not yet connected / limitations |
 |---|---|---|---|
 | Kaggle | `providers/kaggle.py` (base branch) | Official CLI kernel list/status/logs, push/update, quota parsing where available, checkpoint flow | Account credentials currently configured at service level; verified CLI does not expose a general stop/cancel action. |
+| Colab Enterprise | `providers/colab_enterprise.py` | Vertex AI REST runtime template create/list/get/delete; runtime create/list/get/start/stop/upgrade/delete; notebook execution job create/list/get/delete; Compute Engine regional and global GPU quota usage | Requires Google Cloud OAuth token, project, region, billing and IAM. Uses GCP paid resources; quotas are project/region scoped. Runtime deletion is destructive; stop retains disk-related costs. |
 | Google Colab | `providers/colab_mcp.py` | Official MCP runtime specs, list/create/get/delete runtime, subscription tier, list/create/delete sessions, execute code with resumable execution IDs, runtime file upload/download, directory creation and chunked uploads | Needs user OAuth token and API authorization. No generic job logs or universal quota snapshot. Runtime delete destroys files/sessions. |
 | Hugging Face Jobs | `providers/huggingface.py` | Official SDK job submit, hardware availability and per-minute rates, list/inspect, logs, metrics, cancel, rerun, exposed-port and label updates; scheduled job create/inspect/suspend/resume/delete/trigger; native options include timeout, scheduling timeout, attempts, env/secrets, volumes, SSH, exposed ports, network groups | Requires user token and positive account credit balance. Cost estimate/remaining credit is not queried; paid jobs require caller-supplied live quote and explicit approval. Artifact download requires explicit HF Bucket volume configuration. |
 | RunPod | `providers/runpod.py` | Official published REST OpenAPI Pod list/create/get/update/start/stop/restart/reset/delete; Serverless endpoint list/create/get/update/delete; template list/create; network volume list/get/create/update/delete; container registry auth list/get/create/delete; Pod, endpoint and network-volume billing history | Current published OpenAPI uses REST v1; vendor announced v2 public beta separately. Hardware catalog and account quota snapshot are not exposed by this adapter. Compute/storage-changing operations require a live cost quote, user approval and hard budget. |
@@ -44,6 +45,14 @@ These adapter classes take credentials in their constructors. They do not write 
 The current API still uses a temporary single bearer-token gate and has no multi-tenant credential vault. Therefore these adapters are library-level components, not yet available as dashboard buttons or public REST endpoints. Do not pass API keys in job payloads or query strings.
 
 ## Provider-specific operating details
+
+### Google Colab Enterprise
+- Colab Enterprise is the managed Vertex AI/Agent Platform product, distinct from free/Pro Colab MCP.
+- Runtime templates configure machine type, accelerator type/count, disk, idle shutdown (10–1440 minutes), environment, startup script, network and end-user credentials.
+- Runtime lifecycle includes create/list/get/start/stop/upgrade/delete. Notebook execution jobs have a separate create/list/delete lifecycle.
+- Quota discovery reads Compute Engine regional quotas and global GPU_ALL_REGIONS; project-level GPU quotas must be satisfied in addition to regional accelerator quota.
+- Published request quotas include 600 runtime/template resource-management requests per minute and 60 job/long-running-operation requests per minute. One default CPU and one default accelerator runtime are allowed per user/project/region. Imported notebook size is approximately 20MB.
+- Official docs: https://docs.cloud.google.com/colab/docs/reference/rest, https://docs.cloud.google.com/colab/docs/quotas, https://docs.cloud.google.com/colab/docs/runtimes
 
 ### Google Colab MCP
 - Discover eligible specs using `list_runtime_specs` before runtime creation.
