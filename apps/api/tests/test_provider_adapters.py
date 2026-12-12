@@ -584,3 +584,82 @@ async def test_azure_ml_requires_spend_approval_and_delete_confirmation():
     with pytest.raises(PermissionError):
         await provider.delete_job("train-azure-2")
     await client.aclose()
+
+
+
+class FakeOCIResponse:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeOCIClient:
+    def __init__(self):
+        self.cancelled = []
+        self.created_run = None
+
+    def list_job_shapes(self, compartment_id, **kwargs):
+        return FakeOCIResponse([SimpleNamespace(
+            name="VM.GPU.A10.1", core_count=15, memory_in_gbs=240,
+            gpu_count=1, gpu_description="A10",
+        )])
+
+    def create_job_run(self, details, **kwargs):
+        self.created_run = details
+        return FakeOCIResponse(SimpleNamespace(
+            id="ocid1.datasciencejobrun.oc1..run1", lifecycle_state="ACCEPTED"
+        ))
+
+    def get_job_run(self, job_run_id):
+        return FakeOCIResponse(SimpleNamespace(
+            id=job_run_id, lifecycle_state="IN_PROGRESS", job_id="ocid1.datasciencejob.oc1..job1",
+            job_log_configuration_details={"log_group_id": "ocid1.loggroup"},
+        ))
+
+    def cancel_job_run(self, job_run_id):
+        self.cancelled.append(job_run_id)
+        return FakeOCIResponse(None)
+
+    def delete_job(self, job_id, **kwargs):
+        return FakeOCIResponse(None)
+
+    def delete_job_run(self, job_run_id):
+        return FakeOCIResponse(None)
+
+
+@pytest.mark.asyncio
+async def test_oci_data_science_job_run_and_shape_discovery(monkeypatch):
+    import sys
+    from app.providers.oci import OCIDataScienceProvider
+
+    fake_oci = SimpleNamespace(data_science=SimpleNamespace(
+        models=SimpleNamespace(CreateJobRunDetails=lambda **kwargs: SimpleNamespace(**kwargs))
+    ))
+    monkeypatch.setitem(sys.modules, "oci", fake_oci)
+    client = FakeOCIClient()
+    provider = OCIDataScienceProvider(compartment_id="ocid1.compartment.oc1..c1", client=client)
+    request = WorkloadRequest(
+        job_id="oci-training-1", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=5.0,
+        payload={
+            "paid_compute_approved": True, "estimated_total_usd": 2.0,
+            "job_id": "ocid1.datasciencejob.oc1..job1",
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "ocid1.datasciencejobrun.oc1..run1"
+    assert client.created_run.job_id == "ocid1.datasciencejob.oc1..job1"
+    offers = await provider.discover_capacity()
+    assert offers[0].accelerator == "A10"
+    assert offers[0].cpu_cores == 15
+    assert (await provider.get_status(ref.execution_id)).state == "in_progress"
+    assert await provider.cancel(ref.execution_id) is True
+    assert client.cancelled == [ref.execution_id]
+
+
+@pytest.mark.asyncio
+async def test_oci_job_delete_requires_confirmation():
+    from app.providers.oci import OCIDataScienceProvider
+
+    provider = OCIDataScienceProvider(compartment_id="ocid1.compartment.oc1..c1", client=FakeOCIClient())
+    with pytest.raises(PermissionError):
+        await provider.delete_job("ocid1.datasciencejob.oc1..job1")
