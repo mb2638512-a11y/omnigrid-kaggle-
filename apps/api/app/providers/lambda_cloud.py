@@ -65,6 +65,13 @@ class LambdaCloudProvider:
     async def get_identity(self):
         return await self._request("GET", "/identity")
 
+    async def list_audit_events(self, **filters):
+        allowed = {"start", "end", "page_token", "resource_type"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported Lambda audit-event filters: {sorted(unknown)}")
+        return await self._request("GET", "/audit-events", params=filters)
+
     async def list_workspaces(self, **filters):
         allowed = {"view", "page_size", "page_token"}
         unknown = set(filters) - allowed
@@ -230,8 +237,12 @@ class LambdaCloudProvider:
             raise ValueError("Lambda instance_type_name and region_name are required.")
         if not isinstance(ssh_key_names, list) or len(ssh_key_names) != 1:
             raise ValueError("Lambda Cloud currently requires exactly one SSH key name.")
-        if not isinstance(file_system_names, list) or not isinstance(file_system_mounts, list):
-            raise ValueError("Lambda filesystem names and mounts must be lists.")
+        if not isinstance(file_system_names, list) or not all(isinstance(x, str) for x in file_system_names):
+            raise ValueError("Lambda filesystem names must be a list of strings.")
+        if not isinstance(file_system_mounts, list) or not all(isinstance(x, dict) for x in file_system_mounts):
+            raise ValueError("Lambda filesystem mounts must be a list of objects.")
+        if not all(isinstance(x, str) and x for x in ssh_key_names):
+            raise ValueError("Lambda SSH key name must be a non-empty string.")
         if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
             raise ValueError("A finite max_runtime_minutes is required.")
         allowed = {"hostname", "name", "image", "user_data", "tags", "firewall_rulesets", "workspace_id"}
@@ -244,6 +255,18 @@ class LambdaCloudProvider:
             raise ValueError("Lambda hostname must match the documented hostname format.")
         if payload.get("name") and len(payload["name"]) > 64:
             raise ValueError("Lambda instance name must be 64 characters or fewer.")
+        tags = payload.get("tags", [])
+        if not isinstance(tags, list) or not all(isinstance(tag, dict) and isinstance(tag.get("key"), str) and isinstance(tag.get("value"), str) for tag in tags):
+            raise ValueError("Lambda tags must be key/value objects.")
+        if any(tag["key"].startswith("lambda-ai-") for tag in tags):
+            raise ValueError("Lambda tag keys beginning lambda-ai- are reserved.")
+        if payload.get("firewall_rulesets") is not None and not isinstance(payload["firewall_rulesets"], list):
+            raise ValueError("firewall_rulesets must be a list.")
+        if payload.get("image") is not None and not (
+            isinstance(payload["image"], dict) and
+            (isinstance(payload["image"].get("id"), str) or isinstance(payload["image"].get("family"), str))
+        ):
+            raise ValueError("Lambda image must specify an image id or family.")
         for mount in file_system_mounts:
             if not re.fullmatch(r"^(/home|/lambda/nfs|/data)(/[a-zA-Z0-9-]+)*$", mount.get("mount_point", "")):
                 raise ValueError("Lambda filesystem mount paths must begin /home, /lambda/nfs or /data.")
@@ -282,13 +305,18 @@ class LambdaCloudProvider:
             metadata={"instance_type": instance_type_name, "region": region_name,
                       "price_per_hour_usd": price, "estimated_compute_cost_usd": compute_estimate,
                       "estimated_total_usd": total_estimate,
-                      "deadline_seconds": workload.max_runtime_minutes * 60},
+                      "deadline_seconds": workload.max_runtime_minutes * 60,
+                      "deadline_at": (datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=workload.max_runtime_minutes)).isoformat()},
         )
 
     async def restart_instance(self, instance_id: str, paid_compute_approved: bool = False,
                                estimated_total_usd: float | None = None,
                                max_cost_usd: float | None = None):
         self._require_budget(paid_compute_approved, estimated_total_usd, max_cost_usd)
+        current = await self._request("GET", f"/instances/{quote(instance_id, safe='')}")
+        instance = current.get("data", current)
+        if not instance.get("actions", {}).get("restart", {}).get("available", False):
+            raise RuntimeError("Lambda reports restart is currently unavailable for this instance.")
         return await self._request("POST", "/instance-operations/restart",
                                    json={"instance_ids": [instance_id]})
 
@@ -296,6 +324,10 @@ class LambdaCloudProvider:
                                  user_requested: bool = False):
         if not confirmed:
             raise PermissionError("Terminating a Lambda instance destroys its local disk; explicit confirmation required.")
+        current = await self._request("GET", f"/instances/{quote(instance_id, safe='')}")
+        instance = current.get("data", current)
+        if not instance.get("actions", {}).get("terminate", {}).get("available", False):
+            raise RuntimeError("Lambda reports termination is currently unavailable for this instance.")
         if instance_id not in self._owned_instances and not user_requested:
             raise PermissionError("OMNIGRID may terminate only instances it created unless the user explicitly requests termination.")
         result = await self._request("POST", "/instance-operations/terminate",
@@ -321,7 +353,7 @@ class LambdaCloudProvider:
         }
 
     async def cancel(self, execution_id: str):
-        await self.terminate_instance(execution_id, confirmed=True)
+        await self.terminate_instance(execution_id, confirmed=True, user_requested=True)
         return True
 
     async def collect_outputs(self, execution_id: str):
