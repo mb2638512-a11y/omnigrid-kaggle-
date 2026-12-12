@@ -5,6 +5,10 @@ REST v2 public beta separately; do not silently mix the two contracts.
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,10 +24,13 @@ class RunPodProvider:
     name = "runpod"
 
     def __init__(self, api_key: str, client: httpx.AsyncClient | None = None,
-                 base_url: str = "https://rest.runpod.io/v1"):
+                 base_url: str = "https://rest.runpod.io/v1",
+                 cli_path: str = "runpodctl", cli_runner: Any = None):
         if not api_key:
             raise ValueError("A user-authorized RunPod API key is required.")
         self.api_key = api_key
+        self.cli_path = cli_path
+        self.cli_runner = cli_runner
         self.base_url = base_url.rstrip("/")
         self.client = client or httpx.AsyncClient(
             base_url=self.base_url,
@@ -53,9 +60,127 @@ class RunPodProvider:
             "network_volumes": ["list", "get", "create", "update", "delete"],
             "container_registry_auth": ["list", "get", "create", "delete"],
             "billing": ["pods", "serverless_endpoints", "network_volumes"],
-            "hardware_catalog": "not exposed by this Pod adapter",
+            "logs": ["pod logs", "serverless worker logs"] + (["requires runpodctl >=2.10.0"] if self.cli_runner or self.cli_path else []),
+            "serverless_invocation": ["run", "status", "health"],
+            "hardware_catalog": "not exposed by REST v1; REST v2/GraphQL or runpodctl required",
             "quota": "account limits not verified by this adapter",
         }
+
+    async def _run_cli(self, args: list[str], timeout: int = 60, check: bool = True):
+        env = os.environ.copy()
+        env["RUNPOD_API_KEY"] = self.api_key
+        if self.cli_runner is not None:
+            result = await self.cli_runner(args, env, timeout)
+            code = getattr(result, "returncode", 0)
+            stdout = getattr(result, "stdout", "") or ""
+            stderr = getattr(result, "stderr", "") or ""
+        else:
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    self.cli_path, *args, env=env,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+            except FileNotFoundError as exc:
+                raise RuntimeError("runpodctl is not installed; install version 2.10.0+ for logs and Serverless controls.") from exc
+            try:
+                out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.wait()
+                raise TimeoutError(f"runpodctl command exceeded {timeout} seconds.")
+            code = process.returncode
+            stdout = out.decode("utf-8", errors="replace")
+            stderr = err.decode("utf-8", errors="replace")
+        if check and code != 0:
+            raise RuntimeError(f"runpodctl failed ({code}): {(stderr or stdout)[:1600]}")
+        return {"returncode": code, "stdout": stdout, "stderr": stderr}
+
+    @staticmethod
+    def _json_lines(raw: str):
+        rows = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                rows.append({"raw": line})
+        return rows
+
+    async def validate_cli_version(self):
+        result = await self._run_cli(["version"], timeout=20)
+        match = re.search(r"v?(\\d+)\\.(\\d+)\\.(\\d+)", result["stdout"] + result["stderr"])
+        if not match:
+            raise RuntimeError("Could not determine runpodctl version.")
+        version = tuple(int(part) for part in match.groups())
+        if version < (2, 10, 0):
+            raise RuntimeError("runpodctl 2.10.0 or newer is required for RunPod log streaming.")
+        return {"version": ".".join(map(str, version))}
+
+    async def get_pod_logs(self, pod_id: str, tail: int = 100, source: str = "both",
+                           since: str | None = None, follow: bool = False,
+                           max_wait: str = "5s", timeout: int = 60):
+        if not 0 <= tail <= 5000:
+            raise ValueError("RunPod log tail must be between 0 and 5000.")
+        if source not in {"container", "system", "both"}:
+            raise ValueError("source must be container, system or both.")
+        args = ["pod", "logs", pod_id, "--source", source]
+        args.extend(["--since", since] if since else ["--tail", str(tail)])
+        if follow:
+            args.append("--follow")
+        else:
+            args.extend(["--max-wait", max_wait])
+        result = await self._run_cli(args, timeout=timeout)
+        return self._json_lines(result["stdout"])
+
+    async def get_serverless_logs(self, endpoint_id: str, worker_id: str | None = None,
+                                  tail: int = 100, since: str | None = None,
+                                  follow: bool = False, timeout: int = 60):
+        if not 0 <= tail <= 5000:
+            raise ValueError("RunPod log tail must be between 0 and 5000.")
+        args = ["serverless", "logs", endpoint_id]
+        if worker_id:
+            args.extend(["--worker", worker_id])
+        args.extend(["--since", since] if since else ["--tail", str(tail)])
+        if follow:
+            args.append("--follow")
+        result = await self._run_cli(args, timeout=timeout)
+        return self._json_lines(result["stdout"])
+
+    async def get_serverless_health(self, endpoint_id: str):
+        result = await self._run_cli(["serverless", "health", endpoint_id], timeout=60)
+        try:
+            return json.loads(result["stdout"])
+        except json.JSONDecodeError:
+            return {"raw": result["stdout"]}
+
+    async def run_serverless(self, endpoint_id: str, payload: dict[str, Any],
+                             wait: str | None = None, timeout: int = 360):
+        if not isinstance(payload, dict):
+            raise ValueError("RunPod Serverless payload must be a JSON object.")
+        args = ["serverless", "run", endpoint_id, "--input", json.dumps(payload, separators=(",", ":"))]
+        args.extend(["--no-wait"] if wait is None else ["--wait", wait])
+        result = await self._run_cli(args, timeout=timeout, check=False)
+        try:
+            output = json.loads(result["stdout"])
+        except json.JSONDecodeError:
+            output = {"raw": result["stdout"]}
+        return {"returncode": result["returncode"], "result": output,
+                "stderr": result["stderr"], "submitted": result["returncode"] == 0}
+
+    async def get_serverless_job_status(self, endpoint_id: str, job_id: str,
+                                        wait: str | None = None, timeout: int = 360):
+        args = ["serverless", "status", endpoint_id, job_id]
+        if wait:
+            args.extend(["--wait", wait])
+        result = await self._run_cli(args, timeout=timeout, check=False)
+        try:
+            output = json.loads(result["stdout"])
+        except json.JSONDecodeError:
+            output = {"raw": result["stdout"]}
+        return {"returncode": result["returncode"], "result": output,
+                "stderr": result["stderr"]}
 
     async def list_pods(self, **filters):
         allowed = {
