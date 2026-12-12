@@ -29,6 +29,8 @@ async def test_lambda_cloud_discovery_launch_restart_terminate_and_secret_redact
         calls.append((request.method, request.url.path, request.content))
         if request.method == "GET" and request.url.path == "/instance-types":
             return httpx.Response(200, json=lambda_types())
+        if request.method == "GET" and request.url.path == "/ssh-keys":
+            return httpx.Response(200, json={"data": [{"name": "my-ssh-key"}]})
         if request.method == "POST" and request.url.path == "/instance-operations/launch":
             body = json.loads(request.content)
             assert body["ssh_key_names"] == ["my-ssh-key"]
