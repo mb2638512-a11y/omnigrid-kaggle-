@@ -1,11 +1,11 @@
 # OMNIGRID Kaggle
 
-A responsive, cross-device control plane for authorized compute workloads. Kaggle is the first provider target; the architecture is provider-neutral.
+A responsive, cross-device control plane for authorized compute workloads across notebook runtimes, GPU clouds, managed ML jobs, Docker hosts, VPS workers and local PCs. Provider-native controls are normalized where possible and preserved as advanced operations.
 
 ## Current implementation
 
 - Responsive Next.js dashboard and FastAPI control plane.
-- PostgreSQL + SQLite persistence with Alembic migrations through revision 0004.
+- PostgreSQL + SQLite persistence with Alembic migrations through revision 0005.
 - Idempotent job intake and atomic transactional outbox.
 - Database-backed scheduler lease renewal, independent worker, and heartbeat registry.
 - Durable execution-attempt ledger with provider idempotency, active-attempt fencing and job state transitions.
@@ -20,9 +20,17 @@ A responsive, cross-device control plane for authorized compute workloads. Kaggl
 - Reference templates include `provider-templates/kaggle/example-cpu`, `example-gpu`, and `example-gpu-checkpointed`; replace placeholder steps with workload-specific code and framework-specific state serialization for long jobs.
 - Kaggle runtime helper for template-managed checkpoint restore/upload, checkpoint intervals, and session-deadline awareness; templates must call its checkpoint API with their own serialization callback.
 - Dashboard shows live worker heartbeats, queue metrics, and quota when account query succeeds.
+- Provider registry covers 16 provider IDs: Kaggle, Google Colab, Colab Enterprise, Hugging Face Jobs, RunPod, Vast.ai, Modal, AWS Batch, Azure ML, OCI Data Science, Vertex AI Custom Jobs, Lambda Cloud, Paperspace, Docker Engine, SSH VPS and local PC.
+- Provider adapters expose provider-native controls including job/session lifecycle, hardware selection, logs, artifacts, storage, quota discovery, cost estimates, and native advanced settings where the provider API supports them.
+- Server-side Fernet credential vault and read-only provider connection diagnostics; API responses never return stored provider credentials.
+- Provider-specific quota/capacity values preserve unknown and stale states rather than inferring unlimited capacity.
 - CI covers migrations, PostgreSQL persistence, worker safety/fencing, provider adapter tests, artifact storage, Compose config and web production build.
 
 ## Important current boundary
+
+The 16-provider registry and adapter modules are implemented in this branch, but the production scheduler currently auto-dispatches only the reviewed Kaggle CPU/GPU/TPU workflow. Other provider adapters are not yet wired into automatic multi-provider job placement/failover. The provider connection API is a single-installation admin vault protected by the installation-wide bearer token; it is not multi-tenant and must not be exposed as a public SaaS endpoint until per-user/tenant authorization is added. Provider credentials are stored encrypted using `OMNIGRID_CREDENTIAL_ENCRYPTION_KEY`; set a stable Fernet key in `.env` before connecting providers. Connection tests are read-only and do not create compute resources. The current dashboard does not yet include provider connection forms.
+
+
 
 The scheduler worker can automatically dispatch eligible Kaggle CPU/GPU/TPU jobs only when both `OMNIGRID_KAGGLE_DISPATCH_ENABLED=true` and `OMNIGRID_KAGGLE_AUTO_DISPATCH_ENABLED=true` are explicitly set. The server must also have Kaggle credentials, a configured owner and an approved resource-specific template; GPU/TPU require an explicit accelerator. A resource is eligible only when the official Kaggle CLI exposes a fresh, internally consistent quota snapshot. If CPU quota is not exposed for the account, CPU jobs stay queued rather than assuming unlimited CPU capacity. Each job needs a finite runtime, explicit zero-dollar budget and verified remaining quota. The manual operator dispatch endpoint remains separately available when dispatch is enabled.
 
