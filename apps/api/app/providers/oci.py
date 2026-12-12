@@ -177,7 +177,7 @@ class OCIDataScienceProvider:
     async def cancel(self, execution_id: str):
         run = await self.get_job_run(execution_id)
         state = str(getattr(run, "lifecycle_state", "")).upper()
-        if state not in {"IN_PROGRESS", "ACCEPTED", "CANCELING"}:
+        if state != "IN_PROGRESS":
             return False
         await asyncio.to_thread(self.client.cancel_job_run, execution_id)
         return True
