@@ -18,7 +18,8 @@ class VertexAIProvider:
 
     def __init__(self, access_token: str, project_id: str, region: str,
                  client: httpx.AsyncClient | None = None,
-                 compute_client: httpx.AsyncClient | None = None):
+                 compute_client: httpx.AsyncClient | None = None,
+                 quota_client: httpx.AsyncClient | None = None):
         if not all([access_token, project_id, region]):
             raise ValueError("Google OAuth access token, project_id and region are required.")
         self.access_token = access_token
@@ -27,6 +28,7 @@ class VertexAIProvider:
         headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
         self._owns_client = client is None
         self._owns_compute_client = compute_client is None
+        self._owns_quota_client = quota_client is None
         self.client = client or httpx.AsyncClient(
             base_url=f"https://{region}-aiplatform.googleapis.com",
             headers=headers, timeout=httpx.Timeout(60.0, connect=15.0),
@@ -35,12 +37,18 @@ class VertexAIProvider:
             base_url="https://compute.googleapis.com",
             headers=headers, timeout=httpx.Timeout(30.0, connect=10.0),
         )
+        self.quota_client = quota_client or httpx.AsyncClient(
+            base_url="https://serviceusage.googleapis.com",
+            headers=headers, timeout=httpx.Timeout(30.0, connect=10.0),
+        )
 
     async def close(self):
         if self._owns_client:
             await self.client.aclose()
         if self._owns_compute_client:
             await self.compute_client.aclose()
+        if self._owns_quota_client:
+            await self.quota_client.aclose()
 
     @property
     def root(self):
@@ -60,7 +68,7 @@ class VertexAIProvider:
             "jobs": ["create", "list", "get", "cancel", "delete"],
             "resources": ["worker_pool_specs", "machine_type", "accelerator_type_count", "persistent_resource", "spot_scheduling"],
             "interactive": ["web_access_uris", "dashboard_access"],
-            "quota": "Compute Engine regional accelerator and global GPU_ALL_REGIONS quotas",
+            "quota": ["Compute Engine regional/global GPU quotas", "Vertex AI Service Usage quota limits"],
             "logs": "job log metadata and web access URIs; full log retrieval requires Cloud Logging integration",
             "billing": "Google Cloud project billing; GPU/CPU/disk usage",
         }
@@ -90,6 +98,16 @@ class VertexAIProvider:
         )
         return {"regional": regional.get("quotas", []),
                 "global": global_quotas.get("quotas", [])}
+
+    async def get_vertex_quota_limits(self, page_size: int = 200, page_token: str | None = None):
+        parent = f"projects/{quote(self.project_id, safe='')}/services/aiplatform.googleapis.com"
+        params = {"view": "FULL", "pageSize": min(max(page_size, 1), 200)}
+        if page_token:
+            params["pageToken"] = page_token
+        return await self._request(
+            self.quota_client, "GET",
+            f"/v1beta1/{parent}/consumerQuotaMetrics", params=params,
+        )
 
     async def discover_capacity(self):
         # Quota is not placement capacity; Vertex schedules against live regional supply.
@@ -129,11 +147,11 @@ class VertexAIProvider:
         if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
             raise ValueError("A finite max_runtime_minutes is required.")
         scheduling = job_spec.setdefault("scheduling", {})
-        scheduling.setdefault("timeout", f"{workload.max_runtime_minutes * 60}s")
-        parent = f"projects/{self.project_id}/locations/{self.region}"
+        scheduling["timeout"] = f"{workload.max_runtime_minutes * 60}s"
+        custom_job_id = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in workload.job_id)[:128]
         result = await self._request(
             self.client, "POST", f"{self.root}/customJobs",
-            params={"parent": parent}, json=job_body,
+            params={"customJobId": custom_job_id}, json=job_body,
         )
         name = result.get("name")
         if not name:
