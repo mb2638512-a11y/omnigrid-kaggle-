@@ -41,6 +41,7 @@ def build_default_registry() -> ProviderRegistry:
     from .colab_mcp import ColabMCPProvider
     from .huggingface import HuggingFaceJobsProvider
     from .modal import ModalSandboxProvider
+    from .oci import OCIDataScienceProvider
     from .runpod import RunPodProvider
     from .vast_ai import VastAIProvider
 
@@ -74,6 +75,14 @@ def build_default_registry() -> ProviderRegistry:
         "huggingface_jobs",
         lambda credentials, **opts: HuggingFaceJobsProvider(
             token=credentials["token"], namespace=credentials.get("namespace"), **opts
+        ),
+    )
+    registry.register(
+        "oci",
+        lambda credentials, **opts: OCIDataScienceProvider(
+            config=credentials.get("config"),
+            compartment_id=credentials["compartment_id"],
+            signer=credentials.get("signer"), **opts
         ),
     )
     registry.register(
