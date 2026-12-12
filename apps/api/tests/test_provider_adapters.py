@@ -1,0 +1,129 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.providers.base import ResourceKind, WorkloadRequest
+from app.providers.huggingface import HuggingFaceJobsProvider
+from app.providers.runpod import RunPodProvider
+from app.providers.vast_ai import VastAIProvider
+from app.providers.colab_mcp import ColabMCPProvider
+
+
+class FakeHFSDK:
+    def __init__(self):
+        self.last_run = None
+
+    def run_job(self, **kwargs):
+        self.last_run = kwargs
+        return SimpleNamespace(id="hf-job-123", url="https://huggingface.co/jobs/test/123")
+
+    def list_jobs_hardware(self, **kwargs):
+        return [{"name": "a10g-small", "cpu": 4, "memory": 15, "accelerator": "A10G", "availability": "available"}]
+
+    def inspect_job(self, **kwargs):
+        return SimpleNamespace(status=SimpleNamespace(stage="RUNNING", message="ok"))
+
+    def fetch_job_logs(self, **kwargs):
+        return iter(["line one", "line two"])
+
+    def fetch_job_metrics(self, **kwargs):
+        return iter([{"cpu_usage_pct": 10}])
+
+    def cancel_job(self, **kwargs):
+        return True
+
+    def rerun_job(self, **kwargs):
+        return SimpleNamespace(id="hf-job-456", url="https://huggingface.co/jobs/test/456")
+
+
+@pytest.mark.asyncio
+async def test_huggingface_paid_job_requires_explicit_approval():
+    provider = HuggingFaceJobsProvider("hf-test-token", sdk=FakeHFSDK())
+    request = WorkloadRequest(
+        job_id="job-1", resource=ResourceKind.GPU, max_runtime_minutes=30,
+        max_cost_usd=2.0, payload={"image": "python:3.12", "command": ["python", "-c", "print(1)"]},
+    )
+    with pytest.raises(PermissionError):
+        await provider.submit(request)
+
+
+@pytest.mark.asyncio
+async def test_huggingface_job_native_controls_and_lifecycle():
+    sdk = FakeHFSDK()
+    provider = HuggingFaceJobsProvider("hf-test-token", namespace="my-org", sdk=sdk)
+    request = WorkloadRequest(
+        job_id="job-1", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=3.0,
+        payload={
+            "paid_compute_approved": True, "image": "python:3.12",
+            "command": ["python", "-c", "print(1)"], "flavor": "a10g-small",
+            "attempts": 2, "ssh": True,
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "hf-job-123"
+    assert sdk.last_run["timeout"] == 3600
+    assert sdk.last_run["namespace"] == "my-org"
+    assert sdk.last_run["ssh"] is True
+    assert (await provider.get_status(ref.execution_id)).state == "running"
+    assert "line one" in await provider.get_logs(ref.execution_id)
+    assert await provider.cancel(ref.execution_id) is True
+
+
+@pytest.mark.asyncio
+async def test_runpod_pod_controls_use_documented_routes_and_confirm_delete():
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "pod-1", "desiredStatus": "RUNNING"})
+        return httpx.Response(200, json={"ok": True})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://rest.runpod.io/v1")
+    provider = RunPodProvider("rp-test", client=client)
+    await provider.get_pod("pod-1", includeMachine=True)
+    await provider.stop_pod("pod-1")
+    with pytest.raises(PermissionError):
+        await provider.delete_pod("pod-1")
+    await provider.delete_pod("pod-1", confirmed=True)
+    assert ("GET", "/pods/pod-1") in seen
+    assert ("POST", "/pods/pod-1/stop") in seen
+    assert ("DELETE", "/pods/pod-1") in seen
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_vast_offer_search_uses_bearer_auth_and_encoded_query():
+    def handler(request):
+        assert request.headers["Authorization"] == "Bearer vast-test"
+        assert request.url.path == "/api/v0/bundles/"
+        assert "gpu_name" in request.url.params["q"]
+        return httpx.Response(200, json={"offers": [{"id": 9, "gpu_name": "H100"}]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://cloud.vast.ai",
+                               headers={"Authorization": "Bearer vast-test"})
+    provider = VastAIProvider("vast-test", client=client)
+    result = await provider.search_offers({"gpu_name": "H100"})
+    assert result["offers"][0]["id"] == 9
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_colab_session_uses_parent_and_session_id_not_request_id():
+    calls = []
+
+    def handler(request):
+        body = request.json()
+        calls.append(body)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"],
+                                         "result": {"structuredContent": {"name": "runtimes/rt1/sessions/s1"}}})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = ColabMCPProvider("google-oauth-test", client=client)
+    await provider.create_session("runtimes/rt1", "session-one")
+    args = calls[0]["params"]["arguments"]
+    assert args == {"parent": "runtimes/rt1", "sessionId": "session-one"}
+    await client.aclose()
