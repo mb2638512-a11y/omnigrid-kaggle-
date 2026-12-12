@@ -110,7 +110,7 @@ class RunPodProvider:
         return rows
 
     async def validate_cli_version(self):
-        result = await self._run_cli(["version"], timeout=20)
+        result = await self._run_cli(["--version"], timeout=20)
         match = re.search(r"v?(\d+)\.(\d+)\.(\d+)", result["stdout"] + result["stderr"])
         if not match:
             raise RuntimeError("Could not determine runpodctl version.")
@@ -124,14 +124,14 @@ class RunPodProvider:
         if self._cli_version is None:
             await self.validate_cli_version()
 
-    async def get_pod_logs(self, pod_id: str, tail: int = 100, source: str = "both",
+    async def get_pod_logs(self, pod_id: str, tail: int = 100, source: str = "container",
                            since: str | None = None, follow: bool = False,
                            max_wait: str = "5s", timeout: int = 60):
         await self._ensure_cli()
         if not 0 <= tail <= 5000:
             raise ValueError("RunPod log tail must be between 0 and 5000.")
-        if source not in {"container", "system", "both"}:
-            raise ValueError("source must be container, system or both.")
+        if source not in {"container", "system"}:
+            raise ValueError("source must be container or system.")
         args = ["pod", "logs", pod_id, "--source", source]
         args.extend(["--since", since] if since else ["--tail", str(tail)])
         if follow:
