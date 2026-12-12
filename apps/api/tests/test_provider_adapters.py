@@ -429,3 +429,91 @@ async def test_modal_sandbox_requires_explicit_paid_compute_approval():
     )
     with pytest.raises(PermissionError):
         await provider.submit(request)
+
+
+
+class FakeAWSBatch:
+    def __init__(self):
+        self.submitted = None
+        self.terminated = []
+        self.cancelled = []
+
+    def submit_job(self, **kwargs):
+        self.submitted = kwargs
+        return {"jobId": "aws-batch-job-1", "jobName": kwargs["jobName"]}
+
+    def describe_jobs(self, jobs):
+        return {"jobs": [{
+            "jobId": jobs[0], "status": "RUNNING", "startedAt": 1760000000000,
+            "container": {"logStreamName": "stream-1",
+                          "logConfiguration": {"options": {"awslogs-group": "/aws/batch/test"}}},
+        }]}
+
+    def terminate_job(self, **kwargs):
+        self.terminated.append(kwargs)
+        return {}
+
+    def cancel_job(self, **kwargs):
+        self.cancelled.append(kwargs)
+        return {}
+
+
+class FakeAWSLogs:
+    def get_log_events(self, **kwargs):
+        return {"events": [{"message": "aws batch log"}], "nextForwardToken": "token-1"}
+
+
+class FakeAWSQuotas:
+    def list_service_quotas(self, **kwargs):
+        return {"Quotas": [{"QuotaName": "Concurrent jobs", "Value": 100}]}
+
+
+class FakeAWSSession:
+    def __init__(self):
+        self.batch = FakeAWSBatch()
+        self.logs = FakeAWSLogs()
+        self.quotas = FakeAWSQuotas()
+
+    def client(self, name, region_name=None):
+        return {"batch": self.batch, "logs": self.logs, "service-quotas": self.quotas}[name]
+
+
+@pytest.mark.asyncio
+async def test_aws_batch_submit_status_logs_and_cancel():
+    from app.providers.aws_batch import AWSBatchProvider
+
+    session = FakeAWSSession()
+    provider = AWSBatchProvider(region="us-east-1", session=session)
+    request = WorkloadRequest(
+        job_id="training-aws-1", resource=ResourceKind.GPU, max_runtime_minutes=120,
+        max_cost_usd=5.0,
+        payload={
+            "paid_compute_approved": True, "estimated_total_usd": 2.25,
+            "jobQueue": "gpu-queue", "jobDefinition": "training:3",
+            "containerOverrides": {"command": ["python", "train.py"]},
+            "retryStrategy": {"attempts": 2},
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "aws-batch-job-1"
+    assert session.batch.submitted["timeout"] == {"attemptDurationSeconds": 7200}
+    assert session.batch.submitted["jobQueue"] == "gpu-queue"
+    status = await provider.get_status(ref.execution_id)
+    assert status.state == "running"
+    assert status.started_at.year == 2025
+    assert "aws batch log" in await provider.get_logs(ref.execution_id)
+    assert await provider.cancel(ref.execution_id) is True
+    assert session.batch.terminated[0]["jobId"] == ref.execution_id
+
+
+@pytest.mark.asyncio
+async def test_aws_batch_requires_paid_compute_approval():
+    from app.providers.aws_batch import AWSBatchProvider
+
+    provider = AWSBatchProvider(region="us-east-1", session=FakeAWSSession())
+    request = WorkloadRequest(
+        job_id="training-aws-2", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=1.0, payload={"jobQueue": "gpu-queue", "jobDefinition": "training:3"},
+    )
+    with pytest.raises(PermissionError):
+        await provider.submit(request)
