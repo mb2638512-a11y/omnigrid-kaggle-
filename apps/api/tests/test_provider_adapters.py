@@ -168,3 +168,48 @@ async def test_vast_instance_update_requires_budget_approval():
     with pytest.raises(PermissionError):
         await provider.update_instance("inst-1", {"label": "changed"})
     await client.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_vast_start_stop_use_official_sdk_controls():
+    class FakeVastSDK:
+        def __init__(self):
+            self.calls = []
+
+        def start_instance(self, id):
+            self.calls.append(("start", id))
+            return {"success": True}
+
+        def stop_instance(self, id):
+            self.calls.append(("stop", id))
+            return {"success": True}
+
+    sdk = FakeVastSDK()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={})
+    ), base_url="https://cloud.vast.ai")
+    provider = VastAIProvider("vast-test", client=client, sdk=sdk)
+    await provider.start_instance("123")
+    await provider.stop_instance("123")
+    assert sdk.calls == [("start", 123), ("stop", 123)]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_vast_discover_offers_normalizes_price_and_vram():
+    def handler(request):
+        return httpx.Response(200, json={"offers": [{
+            "id": 12, "num_gpus": 1, "gpu_name": "RTX 4090",
+            "gpu_ram": 24576, "cpu_cores": 16, "cpu_ram": 64,
+            "dph_total": 0.42, "rentable": True, "reliability": 0.99,
+            "geolocation": "US",
+        }]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://cloud.vast.ai")
+    provider = VastAIProvider("vast-test", client=client)
+    offers = await provider.discover_offers({"rentable": {"eq": True}})
+    assert offers[0].accelerator == "RTX 4090"
+    assert offers[0].accelerator_memory_gib == pytest.approx(24)
+    assert offers[0].cost_per_hour_usd == pytest.approx(0.42)
+    await client.aclose()
