@@ -86,12 +86,24 @@ class ColabMCPProvider:
     async def list_runtimes(self):
         return await self.call_tool("list_runtimes", {})
 
-    async def create_runtime(self, runtime_spec: dict[str, Any], runtime_id: str | None = None):
+    async def create_runtime(self, runtime_spec: dict[str, Any], runtime_id: str | None = None,
+                            request_id: str | None = None):
         if not isinstance(runtime_spec, dict) or not runtime_spec:
             raise ValueError("An eligible runtimeSpec from list_runtime_specs is required.")
+        available = await self.list_runtime_specs()
+        eligible = [
+            item.get("key") for item in available.get("runtimeSpecs", [])
+            if item.get("eligible") is True
+        ]
+        if runtime_spec not in eligible:
+            raise ValueError("Requested Colab runtime spec is not currently eligible for this account.")
+        stable_request_id = (
+            str(uuid.uuid5(uuid.NAMESPACE_URL, request_id))
+            if request_id else str(uuid.uuid4())
+        )
         args = {
             "runtime": {"runtimeSpec": runtime_spec},
-            "requestId": str(uuid.uuid4()),
+            "requestId": stable_request_id,
         }
         if runtime_id:
             args["runtimeId"] = runtime_id
@@ -280,7 +292,9 @@ class ColabMCPProvider:
         runtime_spec = payload.pop("runtime_spec", None)
         if payload:
             raise ValueError(f"Unknown Colab runtime options: {sorted(payload)}")
-        runtime = await self.create_runtime(runtime_spec)
+        runtime = await self.create_runtime(
+            runtime_spec, request_id=workload.idempotency_key or workload.job_id
+        )
         name = runtime.get("name") or runtime.get("runtime", {}).get("name")
         if not name:
             raise RuntimeError("Colab create_runtime response did not include runtime.name.")
