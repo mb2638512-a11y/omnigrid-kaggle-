@@ -54,7 +54,7 @@
       "id": "colab_enterprise",
       "name": "Google Colab Enterprise",
       "class": "managed_cloud_vm",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_vertex_ai_rest_adapter_unverified_live",
       "auth": "Google Cloud IAM/ADC",
       "free_tier": false,
       "gpu": true,
@@ -64,7 +64,13 @@
       "billing": "VM, accelerator, boot/data disks",
       "interruptible": false,
       "persistent_storage": "100GiB SSD boot disk plus configured data disk; deleted with runtime",
-      "source": "https://docs.cloud.google.com/colab/docs/quotas"
+      "source": "https://docs.cloud.google.com/colab/docs/quotas",
+      "implemented_controls": [
+        "runtime_template_create_list_get_delete",
+        "runtime_create_list_get_start_stop_upgrade_delete",
+        "notebook_execution_jobs_create_list_get_delete",
+        "compute_engine_regional_and_global_gpu_quota_discovery"
+      ]
     },
     {
       "id": "huggingface_jobs",
