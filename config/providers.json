@@ -318,6 +318,30 @@
         "ssh_remote_engine_transport",
         "non_root_read_only_capabilities_drop_no_new_privileges_pids_limits"
       ]
+    },
+    {
+      "id": "vertex_ai",
+      "name": "Google Vertex AI Custom Jobs",
+      "class": "managed_ml_compute",
+      "adapter_status": "implemented_vertex_ai_rest_adapter_unverified_live",
+      "auth": "Google Cloud OAuth access token with aiplatform.jobs.create/get/list/cancel and serviceusage.quotas.get permissions",
+      "free_tier": false,
+      "gpu": true,
+      "tpu": true,
+      "job_timeout": "CustomJob scheduling timeout defaults to 7 days; OMNIGRID always sets a finite per-job timeout; maxWaitDuration default 24h for DWS Flex Start",
+      "quota_visibility": "Vertex AI Service Usage consumerQuotaMetrics plus Compute Engine regional/global GPU quotas; quota limits are resource counts, not remaining GPU-hours",
+      "billing": "Google Cloud project billing; worker pool VM, accelerator, disk and storage charges",
+      "interruptible": "spot/DWS Flex Start strategies where supported",
+      "persistent_storage": "GCS baseOutputDirectory, PersistentResource, NFS/Lustre mounts where configured",
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.customJobs",
+      "implemented_controls": [
+        "custom_job_create_list_get_cancel_delete",
+        "worker_pool_machine_gpu_tpu_configuration",
+        "persistent_resource_and_spot_scheduling",
+        "web_access_interactive_shell",
+        "gcs_output_directory",
+        "vertex_ai_service_quota_and_compute_quota_discovery"
+      ]
     }
   ]
 }
