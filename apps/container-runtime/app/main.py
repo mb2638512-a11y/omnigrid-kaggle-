@@ -118,9 +118,11 @@ def create_container(payload: CreateContainer, _: None = Depends(require_token))
             cap_drop=["ALL"],
             privileged=False,
             init=True,
+            tmpfs={"/tmp": "rw,noexec,nosuid,size=16m", "/var/cache/nginx": "rw,noexec,nosuid,size=32m", "/var/run": "rw,noexec,nosuid,size=8m"},
             labels={"io.omnigrid.managed": "true", "io.omnigrid.template": payload.template},
         )
         container.start()
+        container.reload()
         return {"id": container.short_id, "name": container.name, "status": container.status, "template": payload.template}
     except APIError as exc:
         raise HTTPException(status_code=502, detail="Container could not be created") from exc
