@@ -1,0 +1,38 @@
+name: Container Runtime CI
+
+on:
+  pull_request:
+    paths:
+      - "apps/container-runtime/**"
+      - "compose.runtime.yml"
+      - "docs/docker-runtime.md"
+      - ".github/workflows/container-runtime.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/container-runtime/**"
+      - "compose.runtime.yml"
+      - "docs/docker-runtime.md"
+      - ".github/workflows/container-runtime.yml"
+
+jobs:
+  policy-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/container-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/container-runtime/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+
+  compose-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f docker-compose.yml -f compose.runtime.yml config --quiet
