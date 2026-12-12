@@ -47,6 +47,7 @@ def build_default_registry() -> ProviderRegistry:
     from .oci import OCIDataScienceProvider
     from .runpod import RunPodProvider
     from .vast_ai import VastAIProvider
+    from .vertex_ai import VertexAIProvider
 
     registry = ProviderRegistry()
     registry.register(
@@ -136,6 +137,13 @@ def build_default_registry() -> ProviderRegistry:
         "runpod",
         lambda credentials, **opts: RunPodProvider(
             api_key=credentials["api_key"], **opts
+        ),
+    )
+    registry.register(
+        "vertex_ai",
+        lambda credentials, **opts: VertexAIProvider(
+            access_token=credentials["access_token"],
+            project_id=credentials["project_id"], region=credentials["region"], **opts
         ),
     )
     registry.register(
