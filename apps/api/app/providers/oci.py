@@ -17,7 +17,8 @@ class OCIDataScienceProvider:
 
     def __init__(self, config: dict[str, Any] | None = None,
                  compartment_id: str | None = None,
-                 client: Any = None, signer: Any = None):
+                 client: Any = None, signer: Any = None,
+                 limits_client: Any = None):
         if client is None:
             if not config and signer is None:
                 raise ValueError("OCI config or workload/resource principal signer is required.")
@@ -30,11 +31,15 @@ class OCIDataScienceProvider:
             raise ValueError("OCI compartment_id is required.")
         self.client = client
         self.compartment_id = compartment_id
+        self.config = config or {}
+        self.signer = signer
+        self.limits_client = limits_client
 
     async def capabilities(self):
         return {
             "jobs": ["create_template", "run", "get", "list", "cancel_run", "delete_template"],
             "shapes": ["list_job_shapes"],
+            "limits": ["list_services", "list_limit_definitions", "list_limit_values", "get_resource_availability"],
             "job_runs": ["create", "get", "list", "cancel", "delete"],
             "logs": "job log configuration metadata; generic log streaming requires OCI Logging integration",
             "quota": "tenancy/compartment and regional limits; not a universal GPU-hour balance",
@@ -43,6 +48,60 @@ class OCIDataScienceProvider:
     @staticmethod
     def _data(response):
         return getattr(response, "data", response)
+
+    def _get_limits_client(self):
+        if self.limits_client is None:
+            try:
+                import oci
+            except ImportError as exc:
+                raise RuntimeError("Install oci to enable tenancy quota discovery.") from exc
+            self.limits_client = oci.limits.LimitsClient(self.config, signer=self.signer)
+        return self.limits_client
+
+    async def list_limit_services(self, **filters):
+        allowed = {"limit", "page", "sort_by", "sort_order", "subscription_id"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported OCI limit-service filters: {sorted(unknown)}")
+        response = await asyncio.to_thread(
+            self._get_limits_client().list_services,
+            compartment_id=self.compartment_id, **filters
+        )
+        return self._data(response)
+
+    async def list_limit_definitions(self, service_name: str = "datascience", **filters):
+        allowed = {"limit", "page", "sort_by", "sort_order", "subscription_id", "name"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported OCI limit-definition filters: {sorted(unknown)}")
+        response = await asyncio.to_thread(
+            self._get_limits_client().list_limit_definitions,
+            compartment_id=self.compartment_id, service_name=service_name, **filters
+        )
+        return self._data(response)
+
+    async def list_limit_values(self, service_name: str = "datascience", **filters):
+        allowed = {"limit", "page", "scope_type", "availability_domain", "subscription_id", "external_location", "name", "sort_by", "sort_order"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported OCI limit-value filters: {sorted(unknown)}")
+        response = await asyncio.to_thread(
+            self._get_limits_client().list_limit_values,
+            compartment_id=self.compartment_id, service_name=service_name, **filters
+        )
+        return self._data(response)
+
+    async def get_resource_availability(self, service_name: str, limit_name: str,
+                                        availability_domain: str | None = None):
+        kwargs = {}
+        if availability_domain:
+            kwargs["availability_domain"] = availability_domain
+        response = await asyncio.to_thread(
+            self._get_limits_client().get_resource_availability,
+            service_name=service_name, limit_name=limit_name,
+            compartment_id=self.compartment_id, **kwargs
+        )
+        return self._data(response)
 
     async def list_job_shapes(self, **filters):
         allowed = {"limit", "page", "sort_by", "sort_order"}
