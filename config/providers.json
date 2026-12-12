@@ -141,7 +141,7 @@
       "id": "modal",
       "name": "Modal",
       "class": "serverless_container_compute",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_sandbox_sdk_adapter_unverified_live",
       "auth": "Modal token/workspace auth",
       "free_tier": "account-plan-dependent",
       "gpu": true,
@@ -151,7 +151,18 @@
       "billing": "usage based, plan and hardware dependent",
       "interruptible": "provider lifecycle dependent",
       "persistent_storage": "Modal volumes/object storage",
-      "source": "https://modal.com/docs/guide/gpu"
+      "source": "https://modal.com/docs/guide/gpu",
+      "implemented_controls": [
+        "sandbox_create_list_get_poll_wait_terminate",
+        "gpu_cpu_memory_cloud_region",
+        "gvisor_or_vm_runtime",
+        "named_volume_list_create_delete_mounts",
+        "filesystem_snapshots",
+        "tunnels_connect_tokens",
+        "exec_commands",
+        "sandbox_logs",
+        "workspace_billing_rates_reports"
+      ]
     },
     {
       "id": "aws_batch",
