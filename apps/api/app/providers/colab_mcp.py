@@ -7,6 +7,7 @@ does not treat a timed-out MCP execution as a failed remote execution.
 from __future__ import annotations
 
 import base64
+import json
 import posixpath
 import uuid
 from urllib.parse import quote
@@ -39,6 +40,8 @@ class ColabMCPProvider:
             timeout=httpx.Timeout(630.0, connect=15.0),
         )
         self._owns_client = client is None
+        self._owned_runtimes: set[str] = set()
+        self._owned_sessions: set[str] = set()
 
     async def close(self):
         if self._owns_client:
@@ -98,7 +101,10 @@ class ColabMCPProvider:
         if runtime_spec not in eligible:
             raise ValueError("Requested Colab runtime spec is not currently eligible for this account.")
         stable_request_id = (
-            str(uuid.uuid5(uuid.NAMESPACE_URL, request_id))
+            str(uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                request_id + ":" + json.dumps(runtime_spec, sort_keys=True, separators=(",", ":")),
+            ))
             if request_id else str(uuid.uuid4())
         )
         args = {
@@ -107,13 +113,21 @@ class ColabMCPProvider:
         }
         if runtime_id:
             args["runtimeId"] = runtime_id
-        return await self.call_tool("create_runtime", args)
+        result = await self.call_tool("create_runtime", args)
+        name = result.get("name") or result.get("runtime", {}).get("name")
+        if name:
+            self._owned_runtimes.add(name)
+        return result
 
     async def create_session(self, runtime_name: str, session_name: str | None = None):
         args = {"parent": runtime_name}
         if session_name:
             args["sessionId"] = session_name
-        return await self.call_tool("create_session", args)
+        result = await self.call_tool("create_session", args)
+        name = result.get("name")
+        if name:
+            self._owned_sessions.add(name)
+        return result
 
     async def get_runtime(self, runtime_name: str):
         return await self.call_tool("get_runtime", {"name": runtime_name})
@@ -143,6 +157,9 @@ class ColabMCPProvider:
         if not url or not token:
             raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
         safe_path = self._safe_runtime_path(path)
+        parent = posixpath.dirname(safe_path)
+        if parent:
+            await self.create_directory(runtime_name, parent)
         body = {
             "type": "file",
             "format": "text" if text else "base64",
@@ -164,14 +181,19 @@ class ColabMCPProvider:
         if not url or not token:
             raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
         safe_path = self._safe_runtime_path(path)
-        response = await self.client.put(
-            f"{url.rstrip('/')}/api/contents/{quote(safe_path, safe='/')}",
-            headers={"X-Colab-Runtime-Proxy-Token": token},
-            json={"type": "directory"},
-        )
-        if response.status_code >= 400:
-            raise RuntimeError(f"Colab directory create HTTP {response.status_code}: {response.text[:1000]}")
-        return response.json()
+        current = ""
+        result = {}
+        for part in safe_path.split("/"):
+            current = f"{current}/{part}".lstrip("/")
+            response = await self.client.put(
+                f"{url.rstrip('/')}/api/contents/{quote(current, safe='/')}",
+                headers={"X-Colab-Runtime-Proxy-Token": token},
+                json={"type": "directory"},
+            )
+            if response.status_code >= 400 and response.status_code != 409:
+                raise RuntimeError(f"Colab directory create HTTP {response.status_code}: {response.text[:1000]}")
+            result = response.json() if response.content else {}
+        return result
 
     async def upload_file_chunked(self, runtime_name: str, path: str, content: bytes):
         runtime = await self.get_runtime(runtime_name)
@@ -180,6 +202,9 @@ class ColabMCPProvider:
         if not url or not token:
             raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
         safe_path = self._safe_runtime_path(path)
+        parent = posixpath.dirname(safe_path)
+        if parent:
+            await self.create_directory(runtime_name, parent)
         chunk_size = 36 * 1024 * 1024
         chunks = [content[i:i + chunk_size] for i in range(0, len(content), chunk_size)]
         if not chunks:
@@ -233,12 +258,21 @@ class ColabMCPProvider:
         return await self.call_tool("execute_code", args)
 
     async def delete_session(self, session_name: str):
-        return await self.call_tool("delete_session", {"name": session_name})
+        if session_name not in self._owned_sessions:
+            raise PermissionError("OMNIGRID may close only Colab sessions it created.")
+        result = await self.call_tool("delete_session", {"name": session_name})
+        self._owned_sessions.discard(session_name)
+        return result
 
-    async def delete_runtime(self, runtime_name: str, confirmed: bool = False):
+    async def delete_runtime(self, runtime_name: str, confirmed: bool = False,
+                             user_requested: bool = False):
         if not confirmed:
             raise PermissionError("Deleting a Colab runtime deletes its files and sessions; explicit confirmation required.")
-        return await self.call_tool("delete_runtime", {"name": runtime_name})
+        if runtime_name not in self._owned_runtimes and not user_requested:
+            raise PermissionError("OMNIGRID may delete only runtimes it created unless the user explicitly requests deletion.")
+        result = await self.call_tool("delete_runtime", {"name": runtime_name})
+        self._owned_runtimes.discard(runtime_name)
+        return result
 
     async def capabilities(self):
         return {
