@@ -134,10 +134,21 @@ class DockerEngineProvider:
         network = payload.pop("network", "none")
         if network not in {"none", "bridge"}:
             raise ValueError("Only isolated none or standard bridge networking is allowed.")
+        user = payload.pop("user", "10001:10001")
+        if str(user).lower() in {"0", "root", "0:0", "root:root"}:
+            raise PermissionError("Docker workers must not run as root.")
+        runtime = payload.pop("runtime", None)
+        if runtime not in {None, "runsc"}:
+            raise PermissionError("Only the default runtime or configured gVisor runsc runtime is allowed.")
         labels = dict(payload.pop("labels", {}))
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in labels.items()):
             raise ValueError("Docker labels must be string key/value pairs.")
-        labels.update({"omnigrid.managed": "true", "omnigrid.job_id": workload.job_id})
+        timeout_seconds = workload.max_runtime_minutes * 60
+        labels.update({
+            "omnigrid.managed": "true",
+            "omnigrid.job_id": workload.job_id,
+            "omnigrid.timeout_seconds": str(timeout_seconds),
+        })
         environment = payload.pop("environment", {})
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in environment.items()):
             raise ValueError("Docker environment must be string key/value pairs.")
@@ -176,8 +187,7 @@ class DockerEngineProvider:
             nano_cpus=int(cpu_cores * 1_000_000_000),
             mem_limit=f"{memory_mib}m", pids_limit=pids_limit,
             network=network, working_dir=payload.pop("workdir", None),
-            user=payload.pop("user", None),
-            runtime=payload.pop("runtime", None),
+            user=user, runtime=runtime,
             read_only=True, cap_drop=["ALL"],
             security_opt=["no-new-privileges:true"],
             tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
@@ -191,7 +201,8 @@ class DockerEngineProvider:
             submitted_at=datetime.now(timezone.utc),
             metadata={"image": image, "host": self.docker_host or "local",
                       "cpu_cores": cpu_cores, "memory_mib": memory_mib, "gpu_count": gpu_count,
-                      "volume_mounts": volume_mounts},
+                      "volume_mounts": volume_mounts,
+                      "timeout_seconds": timeout_seconds},
         )
 
     async def _container(self, container_id: str):
