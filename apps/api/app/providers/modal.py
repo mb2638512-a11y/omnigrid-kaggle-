@@ -157,6 +157,23 @@ class ModalSandboxProvider:
             int(payload.pop("timeout", workload.max_runtime_minutes * 60)),
             workload.max_runtime_minutes * 60,
         )
+        if timeout <= 0:
+            raise ValueError("Modal Sandbox timeout must be positive.")
+        idle_timeout = payload.get("idle_timeout")
+        if idle_timeout is not None:
+            idle_timeout = int(idle_timeout)
+            if idle_timeout <= 0:
+                raise ValueError("Modal idle_timeout must be positive.")
+            payload["idle_timeout"] = min(idle_timeout, timeout)
+        runtime = payload.get("runtime")
+        if runtime not in {None, "gvisor", "vm"}:
+            raise ValueError("Modal Sandbox runtime must be gvisor or vm.")
+        block_network = payload.get("block_network", False)
+        if block_network and any(payload.get(key) for key in ("encrypted_ports", "h2_ports", "unencrypted_ports")):
+            raise ValueError("Modal block_network cannot be combined with exposed ports.")
+        env = payload.get("env", {})
+        if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+            raise ValueError("Modal env must be a string key/value object.")
         memory = payload.pop("memory_mib", None)
         sandbox_name = payload.pop("name", None) or ("og-" + re.sub(r"[^A-Za-z0-9._-]", "-", workload.job_id)[:56])
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", sandbox_name):
