@@ -60,7 +60,7 @@ async def _probe(provider_id: str, adapter: Any):
     if provider_id == "huggingface_jobs":
         return await adapter.discover_capacity()
     if provider_id == "runpod":
-        return await adapter.list_pods(limit=1)
+        return await adapter.list_pods()
     if provider_id == "vast_ai":
         return await adapter.list_instances()
     if provider_id == "modal":
