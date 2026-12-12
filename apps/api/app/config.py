@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     app_name: str = "OMNIGRID Kaggle API"
     environment: str = Field(default="development", validation_alias="OMNIGRID_ENV")
     api_access_token: str | None = Field(default=None, validation_alias="OMNIGRID_API_ACCESS_TOKEN")
+    credential_encryption_key: str | None = Field(default=None, validation_alias="OMNIGRID_CREDENTIAL_ENCRYPTION_KEY")
     database_url: str | None = Field(default=None, validation_alias="DATABASE_URL")
     database_path: str = Field(default="./data/omnigrid.sqlite3", validation_alias="DATABASE_PATH")
     kaggle_cli_path: str = "kaggle"
