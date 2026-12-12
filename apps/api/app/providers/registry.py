@@ -1,6 +1,6 @@
 """Provider factory registry.
 
-Credentials are passed by a future tenant-scoped secret vault at request time.
+Credentials are passed by the encrypted single-installation admin vault at request time.
 This module deliberately does not persist secrets or accept them from job payloads.
 """
 from __future__ import annotations
