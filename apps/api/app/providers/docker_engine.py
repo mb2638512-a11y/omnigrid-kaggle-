@@ -6,6 +6,7 @@ enables privileged mode, host networking, host mounts or published ports.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,7 +22,10 @@ class DockerEngineProvider:
 
     def __init__(self, docker_host: str | None = None,
                  allowed_images: set[str] | None = None,
-                 client: Any = None, use_ssh_client: bool = True):
+                 client: Any = None, use_ssh_client: bool = True,
+                 provider_id: str = "docker"):
+
+        self.name = provider_id
         self.docker_host = docker_host
         self.allowed_images = allowed_images or set(self.DEFAULT_IMAGES)
         self._client = client
@@ -114,7 +118,7 @@ class DockerEngineProvider:
             raise ValueError("A finite max_runtime_minutes is required.")
         allowed = {
             "environment", "cpu_cores", "memory_mib", "pids_limit", "gpu_count",
-            "network", "workdir", "user", "labels", "runtime", "read_only",
+            "network", "workdir", "user", "labels", "runtime", "read_only", "volume_mounts",
         }
         unknown = set(payload) - allowed
         if unknown:
@@ -131,8 +135,24 @@ class DockerEngineProvider:
         if network not in {"none", "bridge"}:
             raise ValueError("Only isolated none or standard bridge networking is allowed.")
         labels = dict(payload.pop("labels", {}))
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in labels.items()):
+            raise ValueError("Docker labels must be string key/value pairs.")
         labels.update({"omnigrid.managed": "true", "omnigrid.job_id": workload.job_id})
         environment = payload.pop("environment", {})
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in environment.items()):
+            raise ValueError("Docker environment must be string key/value pairs.")
+        read_only = payload.pop("read_only", True)
+        if read_only is not True:
+            raise PermissionError("OMNIGRID containers must use a read-only root filesystem.")
+        volume_mounts = payload.pop("volume_mounts", {})
+        if not isinstance(volume_mounts, dict):
+            raise ValueError("volume_mounts must map container paths to existing Docker named volumes.")
+        volumes = {}
+        for mount_path, volume_name in volume_mounts.items():
+            if not isinstance(mount_path, str) or not mount_path.startswith("/") or mount_path == "/":
+                raise ValueError("Docker named-volume mount paths must be absolute non-root paths.")
+            await asyncio.to_thread(self._get_client().volumes.get, volume_name)
+            volumes[volume_name] = {"bind": mount_path, "mode": "rw"}
         if not isinstance(environment, dict):
             raise ValueError("environment must be a key/value object.")
         device_requests = None
@@ -151,7 +171,7 @@ class DockerEngineProvider:
         container = await asyncio.to_thread(
             client.containers.create,
             image=image, command=command, detach=True,
-            name=("og-" + workload.job_id)[:120],
+            name=("og-" + re.sub(r"[^A-Za-z0-9_.-]", "-", workload.job_id))[:120],
             environment=environment, labels=labels,
             nano_cpus=int(cpu_cores * 1_000_000_000),
             mem_limit=f"{memory_mib}m", pids_limit=pids_limit,
@@ -160,7 +180,9 @@ class DockerEngineProvider:
             runtime=payload.pop("runtime", None),
             read_only=True, cap_drop=["ALL"],
             security_opt=["no-new-privileges:true"],
-            privileged=False, volumes={}, ports=None,
+            tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
+            memswap_limit=f"{memory_mib}m",
+            init=True, privileged=False, volumes=volumes, ports=None,
             device_requests=device_requests,
         )
         await asyncio.to_thread(container.start)
@@ -168,7 +190,8 @@ class DockerEngineProvider:
             provider=self.name, execution_id=str(container.id),
             submitted_at=datetime.now(timezone.utc),
             metadata={"image": image, "host": self.docker_host or "local",
-                      "cpu_cores": cpu_cores, "memory_mib": memory_mib, "gpu_count": gpu_count},
+                      "cpu_cores": cpu_cores, "memory_mib": memory_mib, "gpu_count": gpu_count,
+                      "volume_mounts": volume_mounts},
         )
 
     async def _container(self, container_id: str):
