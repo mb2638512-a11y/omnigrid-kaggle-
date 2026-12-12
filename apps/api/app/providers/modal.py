@@ -7,6 +7,7 @@ and spend ceiling for any compute provisioning.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -315,7 +316,8 @@ class ModalSandboxProvider:
         if not confirmed:
             raise PermissionError("Deleting a Modal Volume permanently removes stored data.")
         sdk, client = self._modal(), self._get_client()
-        return await asyncio.to_thread(sdk.Volume.objects.delete, name, client=client)
+        result = sdk.Volume.objects.delete(name, client=client)
+        return await result if inspect.isawaitable(result) else result
 
     async def get_tunnels(self, execution_id: str):
         sandbox = self._sandbox(execution_id)
