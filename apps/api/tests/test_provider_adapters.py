@@ -127,3 +127,40 @@ async def test_colab_session_uses_parent_and_session_id_not_request_id():
     args = calls[0]["params"]["arguments"]
     assert args == {"parent": "runtimes/rt1", "sessionId": "session-one"}
     await client.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_runpod_compute_start_requires_approved_budget():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://rest.runpod.io/v1")
+    provider = RunPodProvider("rp-test", client=client)
+    with pytest.raises(PermissionError):
+        await provider.start_pod("pod-1")
+    await provider.start_pod("pod-1", paid_compute_approved=True,
+                             estimated_total_usd=0.50, max_cost_usd=1.00)
+    assert len(calls) == 1
+    assert calls[0].url.path == "/pods/pod-1/start"
+    await client.aclose()
+
+
+def test_colab_runtime_file_path_blocks_traversal():
+    with pytest.raises(ValueError):
+        ColabMCPProvider._safe_runtime_path("../../etc/passwd")
+    assert ColabMCPProvider._safe_runtime_path("content/model.bin") == "content/model.bin"
+
+
+@pytest.mark.asyncio
+async def test_vast_instance_update_requires_budget_approval():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"ok": True})
+    ), base_url="https://cloud.vast.ai")
+    provider = VastAIProvider("vast-test", client=client)
+    with pytest.raises(PermissionError):
+        await provider.update_instance("inst-1", {"label": "changed"})
+    await client.aclose()
