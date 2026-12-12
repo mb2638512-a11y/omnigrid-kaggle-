@@ -138,8 +138,8 @@ class AzureMLProvider:
         properties = job_spec["properties"]
         if not properties.get("jobType"):
             raise ValueError("Azure ML job_spec.properties.jobType is required.")
-        if not properties.get("computeId"):
-            raise ValueError("Azure ML job_spec.properties.computeId is required.")
+        if not properties.get("computeId") and not properties.get("resources", {}).get("instanceType"):
+            raise ValueError("Azure ML job_spec requires computeId or a serverless resources.instanceType.")
         if workload.max_runtime_minutes is None or not 1 <= workload.max_runtime_minutes <= 30 * 24 * 60:
             raise ValueError("Azure ML max_runtime_minutes must be between 1 minute and 30 days.")
         if properties.get("jobType") == "Command":
