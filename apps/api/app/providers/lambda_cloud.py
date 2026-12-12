@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from typing import Any
 
@@ -306,7 +306,7 @@ class LambdaCloudProvider:
                       "price_per_hour_usd": price, "estimated_compute_cost_usd": compute_estimate,
                       "estimated_total_usd": total_estimate,
                       "deadline_seconds": workload.max_runtime_minutes * 60,
-                      "deadline_at": (datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=workload.max_runtime_minutes)).isoformat()},
+                      "deadline_at": (datetime.now(timezone.utc) + timedelta(minutes=workload.max_runtime_minutes)).isoformat()},
         )
 
     async def restart_instance(self, instance_id: str, paid_compute_approved: bool = False,
