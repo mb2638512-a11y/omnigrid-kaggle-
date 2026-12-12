@@ -8,7 +8,7 @@ def test_default_registry_only_advertises_executable_adapters():
     registry = build_default_registry()
     assert {"aws_batch", "azure_ml", "colab_enterprise", "docker", "local_pc", "ssh_vps", "google_colab", "huggingface_jobs", "runpod", "vast_ai", "modal", "oci"} <= set(registry.available())
     with pytest.raises(ProviderNotImplementedError):
-        registry.create("azure_ml", {"token": "not-used"})
+        registry.create("lambda_cloud", {"token": "not-used"})
 
 
 def test_registry_requires_vault_supplied_credentials():
