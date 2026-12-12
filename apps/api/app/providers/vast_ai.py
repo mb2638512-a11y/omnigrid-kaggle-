@@ -5,6 +5,7 @@ does not invent pricing; caller must supply a live offer quote and a spend ceili
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -47,7 +48,7 @@ class VastAIProvider:
         return self._sdk
 
     async def start_instance(self, instance_id: str):
-        return await __import__("asyncio").to_thread(
+        return await asyncio.to_thread(
             self._sdk_client().start_instance, id=int(instance_id)
         )
 
