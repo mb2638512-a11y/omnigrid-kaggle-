@@ -1,0 +1,134 @@
+"""Vast.ai REST adapter for offer discovery and instance lifecycle.
+
+Instance creation accepts an explicitly reviewed provider-native body. The adapter
+does not invent pricing; caller must supply a live offer quote and a spend ceiling.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+
+from .base import (
+    CapacityOffer, ExecutionRef, ExecutionStatus, QuotaConfidence,
+    QuotaSnapshot, ResourceKind, WorkloadRequest,
+)
+
+
+class VastAIProvider:
+    name = "vast_ai"
+
+    def __init__(self, api_key: str, client: httpx.AsyncClient | None = None,
+                 base_url: str = "https://cloud.vast.ai"):
+        if not api_key:
+            raise ValueError("A user-authorized Vast.ai API key is required.")
+        self.api_key = api_key
+        self.client = client or httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+            timeout=httpx.Timeout(30.0, connect=10.0),
+        )
+        self._owns_client = client is None
+
+    async def close(self):
+        if self._owns_client:
+            await self.client.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs):
+        response = await self.client.request(method, path, **kwargs)
+        if response.status_code >= 400:
+            raise RuntimeError(f"Vast.ai API {response.status_code}: {response.text[:1200]}")
+        if response.status_code == 204 or not response.content:
+            return {}
+        return response.json()
+
+    async def capabilities(self):
+        return {
+            "api_version": "api-v0",
+            "offer_search": True, "instance_create": True, "instance_list": True,
+            "instance_update": True, "instance_destroy": True,
+            "billing": "account endpoints available; spend/credit parsing not enabled",
+            "hardware_catalog": "live marketplace offers",
+            "quota": "no universal remaining GPU-hour quota; live offers and account billing are separate",
+        }
+
+    async def search_offers(self, query: dict[str, Any], limit: int = 50):
+        if not isinstance(query, dict) or not query:
+            raise ValueError("A non-empty Vast.ai offer query is required.")
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500.")
+        encoded = json.dumps(query, separators=(",", ":"))
+        return await self._request("GET", "/api/v0/bundles/", params={"q": encoded, "limit": limit})
+
+    async def list_instances(self):
+        return await self._request("GET", "/api/v0/instances/")
+
+    async def update_instance(self, instance_id: str, changes: dict[str, Any]):
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("Instance changes must be a non-empty object.")
+        return await self._request("PUT", f"/api/v0/instances/{instance_id}/", json=changes)
+
+    async def destroy_instance(self, instance_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Destroying a Vast.ai instance requires explicit confirmation.")
+        return await self._request("DELETE", f"/api/v0/instances/{instance_id}/")
+
+    async def discover_capacity(self):
+        return []
+
+    async def read_quota(self, resource: ResourceKind):
+        return QuotaSnapshot(
+            provider=self.name, account_ref="connected-vast-account",
+            resource=resource, limit_hours=None, consumed_hours=None,
+            available_hours=None, window_resets_at=None,
+            observed_at=datetime.now(timezone.utc), confidence=QuotaConfidence.UNKNOWN,
+            source="Vast.ai is a live marketplace; no universal GPU-hour quota is inferred.",
+        )
+
+    async def submit(self, workload: WorkloadRequest):
+        payload = dict(workload.payload or {})
+        if payload.pop("paid_compute_approved", False) is not True:
+            raise PermissionError("Explicit paid-compute approval is required.")
+        if workload.max_cost_usd is None or workload.max_cost_usd <= 0:
+            raise ValueError("A positive max_cost_usd budget is required.")
+        offer_id = payload.pop("offer_id", None)
+        quote_total = payload.pop("quoted_total_usd", None)
+        create_body = payload.pop("create_body", None)
+        if offer_id is None or quote_total is None or float(quote_total) > workload.max_cost_usd:
+            raise ValueError("A live offer_id and quoted_total_usd within budget are required.")
+        if not isinstance(create_body, dict) or not create_body:
+            raise ValueError("create_body must contain the reviewed Vast.ai instance request.")
+        if payload:
+            raise ValueError(f"Unknown Vast.ai submit options: {sorted(payload)}")
+        result = await self._request("PUT", f"/api/v0/asks/{offer_id}/", json=create_body)
+        instance_id = result.get("new_contract") or result.get("id") or result.get("instance_id")
+        if not instance_id:
+            raise RuntimeError("Vast.ai response did not contain a created instance identifier.")
+        return ExecutionRef(
+            provider=self.name, execution_id=str(instance_id),
+            submitted_at=datetime.now(timezone.utc),
+            metadata={"offer_id": str(offer_id), "quoted_total_usd": float(quote_total)},
+        )
+
+    async def get_status(self, execution_id: str):
+        rows = await self.list_instances()
+        instances = rows.get("instances", rows if isinstance(rows, list) else [])
+        item = next((x for x in instances if str(x.get("id")) == str(execution_id)), None)
+        if item is None:
+            return ExecutionStatus(execution_id=execution_id, state="unknown",
+                                   message="Instance not present in current account listing.")
+        return ExecutionStatus(execution_id=execution_id,
+                               state=str(item.get("actual_status") or item.get("cur_state") or "unknown").lower(),
+                               message=item.get("status_msg"))
+
+    async def get_logs(self, execution_id: str):
+        raise NotImplementedError("Vast.ai instance logs are accessed through the instance connection/SSH surface.")
+
+    async def cancel(self, execution_id: str):
+        # Reversible stop is provider-specific; require explicit update body until verified.
+        raise NotImplementedError("Use update_instance with a provider-approved stop action; no generic cancel mapping is assumed.")
+
+    async def collect_outputs(self, execution_id: str):
+        return []
