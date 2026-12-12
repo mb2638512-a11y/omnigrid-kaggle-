@@ -1,0 +1,69 @@
+"""Provider factory registry.
+
+Credentials are passed by a future tenant-scoped secret vault at request time.
+This module deliberately does not persist secrets or accept them from job payloads.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+
+class ProviderNotImplementedError(LookupError):
+    pass
+
+
+class ProviderRegistry:
+    def __init__(self):
+        self._factories: dict[str, Callable[..., Any]] = {}
+
+    def register(self, provider_id: str, factory: Callable[..., Any]):
+        if not provider_id or provider_id in self._factories:
+            raise ValueError(f"Provider already registered or invalid: {provider_id}")
+        self._factories[provider_id] = factory
+
+    def available(self) -> list[str]:
+        return sorted(self._factories)
+
+    def create(self, provider_id: str, credentials: dict[str, Any], **options):
+        factory = self._factories.get(provider_id)
+        if factory is None:
+            raise ProviderNotImplementedError(
+                f"{provider_id} has no executable adapter registered yet."
+            )
+        if not isinstance(credentials, dict) or not credentials:
+            raise ValueError("Credentials must come from the authenticated user's secret vault.")
+        return factory(credentials=credentials, **options)
+
+
+def build_default_registry() -> ProviderRegistry:
+    from .colab_mcp import ColabMCPProvider
+    from .huggingface import HuggingFaceJobsProvider
+    from .runpod import RunPodProvider
+    from .vast_ai import VastAIProvider
+
+    registry = ProviderRegistry()
+    registry.register(
+        "google_colab",
+        lambda credentials, **opts: ColabMCPProvider(
+            access_token=credentials["access_token"], **opts
+        ),
+    )
+    registry.register(
+        "huggingface_jobs",
+        lambda credentials, **opts: HuggingFaceJobsProvider(
+            token=credentials["token"], namespace=credentials.get("namespace"), **opts
+        ),
+    )
+    registry.register(
+        "runpod",
+        lambda credentials, **opts: RunPodProvider(
+            api_key=credentials["api_key"], **opts
+        ),
+    )
+    registry.register(
+        "vast_ai",
+        lambda credentials, **opts: VastAIProvider(
+            api_key=credentials["api_key"], **opts
+        ),
+    )
+    return registry
