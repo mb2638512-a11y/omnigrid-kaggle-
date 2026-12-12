@@ -57,7 +57,7 @@ class ColabEnterpriseProvider:
     async def capabilities(self):
         return {
             "api": "Vertex AI Colab Enterprise REST v1",
-            "runtime_templates": ["create", "list", "get", "delete"],
+            "runtime_templates": ["create", "list", "get", "update", "delete"],
             "runtimes": ["create", "list", "get", "start", "stop", "upgrade", "delete"],
             "notebook_execution_jobs": ["create", "list", "delete"],
             "quotas": ["Compute Engine regional quotas", "GPU_ALL_REGIONS global quota"],
@@ -84,6 +84,19 @@ class ColabEnterpriseProvider:
 
     async def get_runtime_template(self, template_name: str):
         return await self._request(self.client, "GET", f"/v1/{quote(template_name, safe='/')}")
+
+    async def update_runtime_template(self, template_name: str, changes: dict[str, Any],
+                                     update_mask: str,
+                                     paid_compute_approved: bool = False,
+                                     estimated_total_usd: float | None = None,
+                                     max_cost_usd: float | None = None):
+        self._require_budget(paid_compute_approved, estimated_total_usd, max_cost_usd)
+        if not isinstance(changes, dict) or not changes or not update_mask:
+            raise ValueError("Template changes and update_mask are required.")
+        return await self._request(
+            self.client, "PATCH", f"/v1/{quote(template_name, safe='/')}",
+            params={"updateMask": update_mask}, json=changes,
+        )
 
     async def delete_runtime_template(self, template_name: str, confirmed: bool = False):
         if not confirmed:
