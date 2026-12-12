@@ -40,6 +40,7 @@ def build_default_registry() -> ProviderRegistry:
     from .azure_ml import AzureMLProvider
     from .colab_enterprise import ColabEnterpriseProvider
     from .colab_mcp import ColabMCPProvider
+    from .docker_engine import DockerEngineProvider
     from .huggingface import HuggingFaceJobsProvider
     from .modal import ModalSandboxProvider
     from .oci import OCIDataScienceProvider
@@ -64,6 +65,30 @@ def build_default_registry() -> ProviderRegistry:
             access_key_id=credentials.get("access_key_id"),
             secret_access_key=credentials.get("secret_access_key"),
             session_token=credentials.get("session_token"), **opts
+        ),
+    )
+    registry.register(
+        "docker",
+        lambda credentials, **opts: DockerEngineProvider(
+            docker_host=credentials.get("docker_host"),
+            allowed_images=set(credentials.get("allowed_images", [])) or None,
+            provider_id="docker", **opts
+        ),
+    )
+    registry.register(
+        "local_pc",
+        lambda credentials, **opts: DockerEngineProvider(
+            docker_host=credentials["docker_host"],
+            allowed_images=set(credentials.get("allowed_images", [])) or None,
+            provider_id="local_pc", **opts
+        ),
+    )
+    registry.register(
+        "ssh_vps",
+        lambda credentials, **opts: DockerEngineProvider(
+            docker_host=credentials["docker_host"],
+            allowed_images=set(credentials.get("allowed_images", [])) or None,
+            provider_id="ssh_vps", **opts
         ),
     )
     registry.register(
