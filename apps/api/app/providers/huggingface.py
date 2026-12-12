@@ -67,28 +67,51 @@ class HuggingFaceJobsProvider:
             ],
         }
 
+    @staticmethod
+    def _field(obj: Any, name: str, default=None):
+        if isinstance(obj, dict):
+            return obj.get(name, default)
+        return getattr(obj, name, default)
+
+    @staticmethod
+    def _leading_number(value: Any) -> float | None:
+        if value is None:
+            return None
+        match = re.match(r"\\s*([0-9]+(?:\\.[0-9]+)?)", str(value))
+        return float(match.group(1)) if match else None
+
     async def discover_capacity(self):
         sdk = self._client()
         rows = await asyncio.to_thread(sdk.list_jobs_hardware, token=self.token)
         offers = []
         for row in rows:
-            data = row if isinstance(row, dict) else getattr(row, "__dict__", {})
-            name = data.get("name") or data.get("id")
+            name = self._field(row, "name") or self._field(row, "id")
             if not name:
                 continue
-            availability = data.get("availability", "unknown")
+            availability = self._field(row, "availability", "unknown")
+            accelerator_info = self._field(row, "accelerator")
+            accelerator_model = self._field(accelerator_info, "model") if accelerator_info else None
+            if not accelerator_model and accelerator_info:
+                accelerator_model = str(accelerator_info)
+            resource = (
+                ResourceKind.TPU if accelerator_model and "tpu" in str(accelerator_model).lower()
+                else ResourceKind.GPU if accelerator_model else ResourceKind.CPU
+            )
+            cpu = self._leading_number(self._field(row, "cpu"))
+            ram = self._leading_number(self._field(row, "ram"))
+            unit_cost = self._field(row, "unit_cost_usd")
+            unit_label = self._field(row, "unit_label", "minute")
+            cost_per_hour = None
+            if unit_cost is not None:
+                cost_per_hour = float(unit_cost) * (60 if unit_label == "minute" else 1)
             offers.append(CapacityOffer(
-                provider=self.name,
-                resource=ResourceKind.GPU if data.get("accelerator") else ResourceKind.CPU,
-                accelerator=str(data.get("accelerator")) if data.get("accelerator") else None,
-                cpu_cores=float(data["cpu"]) if data.get("cpu") is not None else None,
-                memory_gib=float(data["memory"]) if data.get("memory") is not None else None,
-                accelerator_memory_gib=None,
-                region=None,
-                available=availability == "available",
+                provider=self.name, resource=resource,
+                accelerator=str(accelerator_model) if accelerator_model else None,
+                cpu_cores=cpu, memory_gib=ram, accelerator_memory_gib=None,
+                region=None, available=availability == "available",
                 observed_at=datetime.now(timezone.utc),
                 limitations=(f"availability:{availability}",),
-                cost_per_hour_usd=None,
+                cost_per_hour_usd=cost_per_hour,
             ))
         return offers
 
