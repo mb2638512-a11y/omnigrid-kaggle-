@@ -5,6 +5,7 @@ token. Do not expose it as a public multi-tenant endpoint until user/tenant
 identity and authorization are added.
 """
 import json
+import re
 from uuid import uuid4
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -90,6 +91,13 @@ async def _close(adapter: Any):
             await result
 
 
+def _safe_error(error: Exception) -> str:
+    message = str(error)[:1000]
+    message = re.sub(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+", r"\\1[REDACTED]", message)
+    message = re.sub(r"(?i)((?:api[_-]?key|token|secret|password)\\s*[:=]\\s*)[^,;\\s]+", r"\\1[REDACTED]", message)
+    return message[:500]
+
+
 def _connection_or_404(provider_id: str, connection_id: str):
     row = get_provider_connection(connection_id)
     if row is None or row["provider_id"] != provider_id:
@@ -155,9 +163,9 @@ async def test_provider_connection(provider_id: str, connection_id: str):
         credentials = decrypt_credentials(row["credentials_ciphertext"])
         adapter = registry.create(provider_id, credentials)
     except (RuntimeError, KeyError, TypeError, ValueError) as exc:
-        updated = update_provider_connection_test(connection_id, "error", error=str(exc)[:500])
+        updated = update_provider_connection_test(connection_id, "error", error=_safe_error(exc))
         audit("provider.connection.test_failed", connection_id, {"provider_id": provider_id, "error_type": type(exc).__name__})
-        raise HTTPException(422, f"Provider credentials could not initialize the adapter: {str(exc)[:500]}")
+        raise HTTPException(422, f"Provider credentials could not initialize the adapter: {_safe_error(exc)}")
     try:
         diagnostic = await _probe(provider_id, adapter)
         capabilities = await adapter.capabilities()
@@ -195,7 +203,7 @@ async def test_provider_connection(provider_id: str, connection_id: str):
         audit("provider.connection.test_failed", connection_id, {
             "provider_id": provider_id, "error_type": type(exc).__name__,
         })
-        raise HTTPException(502, f"Provider connection test failed: {str(exc)[:500]}")
+        raise HTTPException(502, f"Provider connection test failed: {_safe_error(exc)}")
     finally:
         await _close(adapter)
 
@@ -207,12 +215,12 @@ async def provider_quota(provider_id: str, connection_id: str,
     try:
         adapter = registry.create(provider_id, decrypt_credentials(row["credentials_ciphertext"]))
     except Exception as exc:
-        raise HTTPException(422, f"Could not initialize provider adapter: {str(exc)[:400]}")
+        raise HTTPException(422, f"Could not initialize provider adapter: {_safe_error(exc)}")
     try:
         snapshot = await adapter.read_quota(ResourceKind(resource))
         return jsonable_encoder(snapshot)
     except Exception as exc:
-        raise HTTPException(502, f"Provider quota lookup failed: {str(exc)[:400]}")
+        raise HTTPException(502, f"Provider quota lookup failed: {_safe_error(exc)}")
     finally:
         await _close(adapter)
 
@@ -228,7 +236,7 @@ async def provider_capacity(provider_id: str, connection_id: str):
         offers = await adapter.discover_capacity()
         return {"items": jsonable_encoder(offers), "observed_at": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
-        raise HTTPException(502, f"Provider capacity lookup failed: {str(exc)[:400]}")
+        raise HTTPException(502, f"Provider capacity lookup failed: {_safe_error(exc)}")
     finally:
         await _close(adapter)
 
