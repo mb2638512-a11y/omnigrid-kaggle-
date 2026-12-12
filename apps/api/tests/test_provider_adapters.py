@@ -517,3 +517,70 @@ async def test_aws_batch_requires_paid_compute_approval():
     )
     with pytest.raises(PermissionError):
         await provider.submit(request)
+
+
+
+@pytest.mark.asyncio
+async def test_azure_ml_job_submit_status_cancel_and_quota():
+    from app.providers.azure_ml import AzureMLProvider
+
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.url.params, request.content))
+        if request.method == "PUT":
+            return httpx.Response(200, json={"id": "azure-job-1", "properties": {"status": "Queued"}})
+        if request.method == "GET" and request.url.path.endswith("/usages"):
+            return httpx.Response(200, json={"value": [{
+                "name": {"value": "standardNCFamily"},
+                "currentValue": 0, "limit": 8, "unit": "Count",
+            }]})
+        if request.method == "GET":
+            return httpx.Response(200, json={"properties": {"status": "Running"}})
+        return httpx.Response(202, headers={"Location": "https://management.azure.com/operation/1"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://management.azure.com",
+                               headers={"Authorization": "Bearer azure-test-token"})
+    provider = AzureMLProvider(
+        "azure-test-token", "sub-1", "rg-1", "workspace-1", "eastus", client=client
+    )
+    request = WorkloadRequest(
+        job_id="train-azure-1", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=4.0,
+        payload={
+            "paid_compute_approved": True, "estimated_total_usd": 1.50,
+            "job_spec": {"properties": {
+                "jobType": "Command", "computeId": "/subscriptions/sub-1/computes/gpu-cluster",
+                "command": "python train.py",
+            }},
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "train-azure-1"
+    put_body = __import__("json").loads(next(call[3] for call in calls if call[0] == "PUT"))
+    assert put_body["properties"]["limits"]["timeout"] == "PT3600S"
+    assert (await provider.get_status(ref.execution_id)).state == "running"
+    assert await provider.cancel(ref.execution_id) is True
+    usages = await provider.get_quota_usages()
+    assert usages["value"][0]["limit"] == 8
+    assert any(call[0] == "POST" and call[1].endswith("/cancel") for call in calls)
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_azure_ml_requires_spend_approval_and_delete_confirmation():
+    from app.providers.azure_ml import AzureMLProvider
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={})
+    ), base_url="https://management.azure.com")
+    provider = AzureMLProvider("azure-token", "sub", "rg", "workspace", "eastus", client=client)
+    request = WorkloadRequest(
+        job_id="train-azure-2", resource=ResourceKind.CPU, max_runtime_minutes=10,
+        max_cost_usd=1.0, payload={"job_spec": {"properties": {"jobType": "Command", "computeId": "cpu"}}},
+    )
+    with pytest.raises(PermissionError):
+        await provider.submit(request)
+    with pytest.raises(PermissionError):
+        await provider.delete_job("train-azure-2")
+    await client.aclose()
