@@ -321,3 +321,111 @@ async def test_colab_runtime_creation_checks_eligibility_and_uses_stable_request
                   if call["params"]["name"] == "create_runtime"]
     assert len(create_ids) == 2 and create_ids[0] == create_ids[1]
     await client.aclose()
+
+
+
+class FakeModalClient:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeModalSandbox:
+    last_create = None
+
+    def __init__(self, object_id="sb-modal-1"):
+        self.object_id = object_id
+        self.terminated = False
+        self.logs = SimpleNamespace(tail=lambda entries=100: [SimpleNamespace(message="modal log\n")])
+
+    @classmethod
+    def create(cls, *args, **kwargs):
+        cls.last_create = (args, kwargs)
+        return cls()
+
+    @classmethod
+    def from_id(cls, sandbox_id, client=None):
+        return cls(object_id=sandbox_id)
+
+    def poll(self):
+        return None
+
+    def terminate(self, wait=False):
+        self.terminated = True
+        return 0
+
+
+class FakeModalSDK:
+    class Client:
+        @staticmethod
+        def from_credentials(token_id, token_secret):
+            assert token_id == "modal-token-id"
+            assert token_secret == "modal-token-secret"
+            return FakeModalClient()
+
+    class App:
+        @staticmethod
+        def lookup(name, client=None, create_if_missing=False):
+            return SimpleNamespace(name=name)
+
+    class Image:
+        @staticmethod
+        def from_registry(name, secret=None):
+            return SimpleNamespace(name=name, secret=secret)
+
+    class Secret:
+        @staticmethod
+        def from_name(name, client=None):
+            return SimpleNamespace(name=name)
+
+    class Volume:
+        @staticmethod
+        def from_name(name, client=None):
+            return SimpleNamespace(name=name)
+
+    Sandbox = FakeModalSandbox
+
+
+@pytest.mark.asyncio
+async def test_modal_sandbox_submit_uses_native_resources_and_budget_gate():
+    from app.providers.modal import ModalSandboxProvider
+
+    provider = ModalSandboxProvider("modal-token-id", "modal-token-secret", sdk=FakeModalSDK)
+    request = WorkloadRequest(
+        job_id="model-train-1", resource=ResourceKind.GPU, max_runtime_minutes=30,
+        max_cost_usd=2.0,
+        payload={
+            "paid_compute_approved": True, "estimated_total_usd": 0.75,
+            "command": ["python", "-c", "print('hello')"], "image": "python:3.12-slim",
+            "gpu": "A10G", "cpu": 4, "memory_mib": 8192, "runtime": "vm",
+            "volume_mounts": {"/data": "omnigrid-models"},
+            "secret_names": ["hf-access"],
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "sb-modal-1"
+    args, kwargs = FakeModalSandbox.last_create
+    assert args == ("python", "-c", "print('hello')")
+    assert kwargs["timeout"] == 1800
+    assert kwargs["memory"] == 8192
+    assert kwargs["runtime"] == "vm"
+    assert kwargs["volumes"]["/data"].name == "omnigrid-models"
+    assert kwargs["secrets"][0].name == "hf-access"
+    assert (await provider.get_status(ref.execution_id)).state == "running"
+    assert "modal log" in await provider.get_logs(ref.execution_id)
+    assert await provider.cancel(ref.execution_id) is True
+
+
+@pytest.mark.asyncio
+async def test_modal_sandbox_requires_explicit_paid_compute_approval():
+    from app.providers.modal import ModalSandboxProvider
+
+    provider = ModalSandboxProvider("modal-token-id", "modal-token-secret", sdk=FakeModalSDK)
+    request = WorkloadRequest(
+        job_id="model-train-2", resource=ResourceKind.GPU, max_runtime_minutes=30,
+        max_cost_usd=1.0, payload={"command": ["python", "-c", "pass"]},
+    )
+    with pytest.raises(PermissionError):
+        await provider.submit(request)
