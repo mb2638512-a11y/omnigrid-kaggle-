@@ -154,6 +154,11 @@ class ColabEnterpriseProvider:
         return await self._request(self.client, "GET", f"{self.root}/notebookExecutionJobs",
                                    params=filters)
 
+    async def get_execution_job(self, job_name: str):
+        return await self._request(
+            self.client, "GET", f"/v1/{quote(job_name, safe='/')}"
+        )
+
     async def delete_execution_job(self, job_id: str, confirmed: bool = False):
         if not confirmed:
             raise PermissionError("Deleting a notebook execution job requires confirmation.")
@@ -201,17 +206,24 @@ class ColabEnterpriseProvider:
     async def submit(self, workload: WorkloadRequest):
         payload = dict(workload.payload or {})
         runtime_body = payload.pop("runtime_body", None)
+        execution_body = payload.pop("execution_job_body", None)
         approved = payload.pop("paid_compute_approved", False)
         estimate = payload.pop("estimated_total_usd", None)
-        if payload:
-            raise ValueError(f"Unsupported Colab Enterprise submit options: {sorted(payload)}")
-        result = await self.create_runtime(
-            runtime_body, paid_compute_approved=approved,
-            estimated_total_usd=estimate, max_cost_usd=workload.max_cost_usd,
-        )
+        if payload or bool(runtime_body) == bool(execution_body):
+            raise ValueError("Provide exactly one of runtime_body or execution_job_body.")
+        if execution_body:
+            result = await self.create_execution_job(
+                execution_body, paid_compute_approved=approved,
+                estimated_total_usd=estimate, max_cost_usd=workload.max_cost_usd,
+            )
+        else:
+            result = await self.create_runtime(
+                runtime_body, paid_compute_approved=approved,
+                estimated_total_usd=estimate, max_cost_usd=workload.max_cost_usd,
+            )
         name = result.get("name")
         if not name:
-            name = result.get("operation", "runtime-create-operation")
+            name = result.get("operation", "colab-enterprise-create-operation")
         return ExecutionRef(
             provider=self.name, execution_id=str(name),
             submitted_at=datetime.now(timezone.utc), metadata={"runtime": result},
@@ -228,6 +240,10 @@ class ColabEnterpriseProvider:
                 state="failed" if error else "succeeded",
                 message=error.get("message") if error else None,
             )
+        if "/notebookExecutionJobs/" in execution_id:
+            job = await self.get_execution_job(execution_id)
+            return ExecutionStatus(execution_id=execution_id,
+                                   state=str(job.get("state", "unknown")).lower())
         runtime = await self.get_runtime(execution_id)
         return ExecutionStatus(execution_id=execution_id,
                                state=str(runtime.get("state", "unknown")).lower())
@@ -237,6 +253,8 @@ class ColabEnterpriseProvider:
             await self._request(self.client, "POST",
                                 f"/v1/{quote(execution_id, safe='/')}:cancel")
             return True
+        if "/notebookExecutionJobs/" in execution_id:
+            return False
         if execution_id.startswith("projects/"):
             await self.stop_runtime(execution_id.rsplit("/", 1)[-1])
             return True
