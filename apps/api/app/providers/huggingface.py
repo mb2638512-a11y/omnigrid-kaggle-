@@ -79,7 +79,7 @@ class HuggingFaceJobsProvider:
     def _leading_number(value: Any) -> float | None:
         if value is None:
             return None
-        match = re.match(r"\\s*([0-9]+(?:\\.[0-9]+)?)", str(value))
+        match = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)", str(value))
         return float(match.group(1)) if match else None
 
     async def discover_capacity(self):
