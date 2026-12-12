@@ -43,6 +43,7 @@ def build_default_registry() -> ProviderRegistry:
     from .docker_engine import DockerEngineProvider
     from .huggingface import HuggingFaceJobsProvider
     from .kaggle_cli import KaggleCLIProvider
+    from .lambda_cloud import LambdaCloudProvider
     from .modal import ModalSandboxProvider
     from .paperspace import PaperspaceProvider
     from .oci import OCIDataScienceProvider
@@ -82,6 +83,12 @@ def build_default_registry() -> ProviderRegistry:
         "kaggle",
         lambda credentials, **opts: KaggleCLIProvider(
             api_token=credentials["api_token"], username=credentials["username"], **opts
+        ),
+    )
+    registry.register(
+        "lambda_cloud",
+        lambda credentials, **opts: LambdaCloudProvider(
+            api_key=credentials["api_key"], **opts
         ),
     )
     registry.register(
