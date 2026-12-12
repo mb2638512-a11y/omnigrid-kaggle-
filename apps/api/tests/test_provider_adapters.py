@@ -442,6 +442,9 @@ class FakeAWSBatch:
         self.submitted = kwargs
         return {"jobId": "aws-batch-job-1", "jobName": kwargs["jobName"]}
 
+    def describe_job_definitions(self, **kwargs):
+        return {"jobDefinitions": [{"jobDefinitionName": "training", "platformCapabilities": ["EC2"]}]}
+
     def describe_jobs(self, jobs):
         return {"jobs": [{
             "jobId": jobs[0], "status": "RUNNING", "startedAt": 1760000000000,
