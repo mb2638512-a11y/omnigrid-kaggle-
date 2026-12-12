@@ -109,7 +109,7 @@
       "id": "runpod",
       "name": "RunPod Pods and Serverless",
       "class": "gpu_cloud",
-      "adapter_status": "implemented_rest_v1_pod_adapter_unverified_live",
+      "adapter_status": "implemented_rest_v1_plus_runpodctl_v2_cli_unverified_live",
       "auth": "RunPod API key",
       "free_tier": false,
       "gpu": true,
@@ -123,11 +123,14 @@
       "implemented_controls": [
         "pod_lifecycle",
         "serverless_endpoint_lifecycle",
+        "serverless_invoke_wait_status_health_logs",
+        "pod_container_and_system_logs",
         "templates",
         "network_volumes",
         "container_registry_auth",
         "pod_endpoint_storage_billing"
-      ]
+      ],
+      "limits_note": "REST adapter uses published v1 OpenAPI; runpodctl >=2.10.0 provides v2 CLI logs and serverless run/status/health. Account usage tier, concurrency, capacity and prepaid credits remain authoritative."
     },
     {
       "id": "vast_ai",
