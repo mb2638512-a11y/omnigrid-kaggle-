@@ -256,8 +256,12 @@ class LambdaCloudProvider:
         if payload.get("name") and len(payload["name"]) > 64:
             raise ValueError("Lambda instance name must be 64 characters or fewer.")
         tags = payload.get("tags", [])
-        if not isinstance(tags, list) or not all(isinstance(tag, dict) and isinstance(tag.get("key"), str) and isinstance(tag.get("value"), str) for tag in tags):
-            raise ValueError("Lambda tags must be key/value objects.")
+        if not isinstance(tags, list) or not all(
+            isinstance(tag, dict) and isinstance(tag.get("key"), str) and isinstance(tag.get("value"), str)
+            and re.fullmatch(r"[a-z][a-z0-9-:]{0,54}", tag["key"])
+            and len(tag["value"]) <= 128 for tag in tags
+        ):
+            raise ValueError("Lambda tags must match the documented key/value format.")
         if any(tag["key"].startswith("lambda-ai-") for tag in tags):
             raise ValueError("Lambda tag keys beginning lambda-ai- are reserved.")
         if payload.get("firewall_rulesets") is not None and (
@@ -267,9 +271,10 @@ class LambdaCloudProvider:
             raise ValueError("firewall_rulesets must be a list of {id} objects.")
         if payload.get("image") is not None and not (
             isinstance(payload["image"], dict) and
-            (isinstance(payload["image"].get("id"), str) or isinstance(payload["image"].get("family"), str))
+            ((isinstance(payload["image"].get("id"), str) and not payload["image"].get("family")) or
+             (isinstance(payload["image"].get("family"), str) and not payload["image"].get("id")))
         ):
-            raise ValueError("Lambda image must specify an image id or family.")
+            raise ValueError("Lambda image must specify exactly one of image id or family.")
         if "user_data" in payload and not isinstance(payload["user_data"], str):
             raise ValueError("Lambda cloud-init user_data must be plain text.");
         ssh_keys = await self.list_ssh_keys(workspace_id=payload.get("workspace_id"))
@@ -301,12 +306,16 @@ class LambdaCloudProvider:
                 raise ValueError("The selected Lambda image is unavailable in the requested region.")
         if payload.get("firewall_rulesets"):
             rulesets = await self.list_firewall_rulesets(workspace_id=payload.get("workspace_id"))
-            available_ids = {item.get("id") for item in rulesets.get("data", [])}
-            if any(item["id"] not in available_ids for item in payload["firewall_rulesets"]):
-                raise ValueError("One or more Lambda firewall rulesets are not available in this workspace.")
+            available = {item.get("id"): item for item in rulesets.get("data", [])}
+            for requested in payload["firewall_rulesets"]:
+                ruleset = available.get(requested["id"])
+                if not ruleset or ruleset.get("region", {}).get("name") != region_name:
+                    raise ValueError("One or more Lambda firewall rulesets are missing or in a different region.")
         for mount in file_system_mounts:
-            if not re.fullmatch(r"^(/home|/lambda/nfs|/data)(/[a-zA-Z0-9-]+)*$", mount.get("mount_point", "")):
-                raise ValueError("Lambda filesystem mount paths must begin /home, /lambda/nfs or /data.")
+            if not isinstance(mount.get("file_system_id"), str) or not re.fullmatch(
+                r"^(/home|/lambda/nfs|/data)(/[a-zA-Z0-9-]+)*$", mount.get("mount_point", "")
+            ):
+                raise ValueError("Lambda filesystem mounts require an existing file_system_id and an allowed mount path.")
         types = await self.list_instance_types(workspace_id=payload.get("workspace_id"))
         record = types.get("data", {}).get(instance_type_name)
         if not record:
@@ -319,7 +328,7 @@ class LambdaCloudProvider:
         if price <= 0:
             raise ValueError("Lambda did not return a valid live price for this instance type.")
         compute_estimate = price * workload.max_runtime_minutes / 60
-        if file_system_names and estimate is None:
+        if (file_system_names or file_system_mounts) and estimate is None:
             raise ValueError("Provide estimated_total_usd including persistent filesystem charges.")
         total_estimate = float(estimate) if estimate is not None else compute_estimate
         if total_estimate < compute_estimate:
