@@ -97,7 +97,9 @@ class RunPodProvider:
         self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         return await self._request("POST", f"/pods/{pod_id}/restart")
 
-    async def reset_pod(self, pod_id: str):
+    async def reset_pod(self, pod_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Resetting a Pod may disrupt workloads; explicit confirmation required.")
         return await self._request("POST", f"/pods/{pod_id}/reset")
 
     async def update_pod(self, pod_id: str, changes: dict[str, Any], *,
