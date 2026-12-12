@@ -2,6 +2,8 @@
 
 Snapshot: 2026-12-12.
 
+| Kaggle | `providers/kaggle_cli.py` | Official CLI notebook push/update/no-run, status, logs, files, pull, output download, delete, weekly GPU/TPU quota | Requires API token and username. No supported CLI stop/cancel; notebook secrets must be added in Kaggle UI. Quota is weekly/account-wide and demand-based; no public real-time accelerator availability API. |
+
 ## Implemented adapter modules in this branch
 
 | Provider | Module | Implemented control surface | Not yet connected / limitations |
@@ -47,6 +49,14 @@ Snapshot: 2026-12-12.
 - Host CPU/RAM capacity is estimated from host totals minus container reservations; it is not a real-time CPU-load or GPU-availability guarantee. GPU support depends on Docker host runtime/device plugin.
 - The adapter reports a finite job deadline; the central scheduler must stop the container at that deadline because Docker Engine does not natively enforce a generic run timeout.
 - A powered-off or disconnected PC/VPS is unavailable; there is no background worker heartbeat in this adapter yet.
+
+### Kaggle
+- Uses official Kaggle CLI 2.2.5+ with the user's API token supplied only as `KAGGLE_API_TOKEN` to the child process. CLI verbosity is disabled to avoid printing authorization headers.
+- Notebook runs support accelerator selection and explicit timeout. The adapter enforces 12 hours for CPU/GPU and 9 hours for TPU; the account's weekly accelerator quota is separate and account-wide.
+- Quota is read through `kaggle quota`; JSON is preferred when available, and unknown output remains unknown. The adapter never reads Kaggle's private web endpoints.
+- Notebook lifecycle includes push/update, status, logs, files, pull, outputs and user-owned kernel deletion. The official CLI has no stop/cancel command; stop from Kaggle UI only.
+- Kaggle notebook Secrets are not attachable through the CLI and must be configured in Kaggle UI.
+- Official docs: https://github.com/Kaggle/kaggle-cli/tree/main/docs and https://github.com/Kaggle/kaggle-cli/blob/main/CHANGELOG.md
 
 ## Credential boundary
 
