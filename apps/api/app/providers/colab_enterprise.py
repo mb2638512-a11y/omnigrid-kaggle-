@@ -25,6 +25,8 @@ class ColabEnterpriseProvider:
         self.project_id = project_id
         self.region = region
         headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+        self._owns_client = client is None
+        self._owns_compute_client = compute_client is None
         self.client = client or httpx.AsyncClient(
             base_url=f"https://{region}-aiplatform.googleapis.com",
             headers=headers, timeout=httpx.Timeout(60.0, connect=15.0),
@@ -33,11 +35,11 @@ class ColabEnterpriseProvider:
             base_url="https://compute.googleapis.com",
             headers=headers, timeout=httpx.Timeout(30.0, connect=10.0),
         )
-        self._owns_clients = client is None and compute_client is None
 
     async def close(self):
-        if self._owns_clients:
+        if self._owns_client:
             await self.client.aclose()
+        if self._owns_compute_client:
             await self.compute_client.aclose()
 
     @property
