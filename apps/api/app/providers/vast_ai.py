@@ -65,7 +65,16 @@ class VastAIProvider:
     async def list_instances(self):
         return await self._request("GET", "/api/v0/instances/")
 
-    async def update_instance(self, instance_id: str, changes: dict[str, Any]):
+    async def update_instance(self, instance_id: str, changes: dict[str, Any], *,
+                              paid_compute_approved: bool = False,
+                              estimated_total_usd: float | None = None,
+                              max_cost_usd: float | None = None):
+        if paid_compute_approved is not True:
+            raise PermissionError("Explicit paid-compute approval is required.")
+        if estimated_total_usd is None or max_cost_usd is None or max_cost_usd <= 0:
+            raise ValueError("A live cost estimate and positive max_cost_usd ceiling are required.")
+        if float(estimated_total_usd) < 0 or float(estimated_total_usd) > max_cost_usd:
+            raise ValueError("Estimated spend exceeds the approved max_cost_usd ceiling.")
         if not isinstance(changes, dict) or not changes:
             raise ValueError("Instance changes must be a non-empty object.")
         return await self._request("PUT", f"/api/v0/instances/{instance_id}/", json=changes)
