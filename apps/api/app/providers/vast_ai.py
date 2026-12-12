@@ -47,7 +47,16 @@ class VastAIProvider:
             self._sdk = VastAI(api_key=self.api_key)
         return self._sdk
 
-    async def start_instance(self, instance_id: str):
+    async def start_instance(self, instance_id: str, *,
+                             paid_compute_approved: bool = False,
+                             estimated_total_usd: float | None = None,
+                             max_cost_usd: float | None = None):
+        if paid_compute_approved is not True:
+            raise PermissionError("Explicit paid-compute approval is required to start a Vast.ai instance.")
+        if estimated_total_usd is None or max_cost_usd is None or max_cost_usd <= 0:
+            raise ValueError("A live cost estimate and positive max_cost_usd ceiling are required.")
+        if float(estimated_total_usd) < 0 or float(estimated_total_usd) > max_cost_usd:
+            raise ValueError("Estimated Vast.ai spend exceeds the approved budget.")
         return await asyncio.to_thread(
             self._sdk_client().start_instance, id=int(instance_id)
         )
