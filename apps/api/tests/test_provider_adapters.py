@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -139,7 +140,7 @@ async def test_colab_session_uses_parent_and_session_id_not_request_id():
     calls = []
 
     def handler(request):
-        body = request.json()
+        body = json.loads(request.content)
         calls.append(body)
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"],
                                          "result": {"structuredContent": {"name": "runtimes/rt1/sessions/s1"}}})
