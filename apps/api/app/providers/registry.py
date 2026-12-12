@@ -38,6 +38,7 @@ class ProviderRegistry:
 def build_default_registry() -> ProviderRegistry:
     from .colab_mcp import ColabMCPProvider
     from .huggingface import HuggingFaceJobsProvider
+    from .modal import ModalSandboxProvider
     from .runpod import RunPodProvider
     from .vast_ai import VastAIProvider
 
@@ -52,6 +53,13 @@ def build_default_registry() -> ProviderRegistry:
         "huggingface_jobs",
         lambda credentials, **opts: HuggingFaceJobsProvider(
             token=credentials["token"], namespace=credentials.get("namespace"), **opts
+        ),
+    )
+    registry.register(
+        "modal",
+        lambda credentials, **opts: ModalSandboxProvider(
+            token_id=credentials["token_id"], token_secret=credentials["token_secret"],
+            app_name=credentials.get("app_name", "omnigrid-compute"), **opts
         ),
     )
     registry.register(
