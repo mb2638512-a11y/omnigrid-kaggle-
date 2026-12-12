@@ -61,7 +61,7 @@ class ColabEnterpriseProvider:
             "api": "Vertex AI Colab Enterprise REST v1",
             "runtime_templates": ["create", "list", "get", "update", "delete"],
             "runtimes": ["create", "list", "get", "start", "stop", "upgrade", "delete"],
-            "notebook_execution_jobs": ["create", "list", "delete"],
+            "notebook_execution_jobs": ["create", "list", "get", "delete"],
             "quotas": ["Compute Engine regional quotas", "GPU_ALL_REGIONS global quota"],
             "request_limits": {"resource_management_per_minute": 600, "job_or_lro_per_minute": 60},
             "notebook_import_limit_mb": 20,
