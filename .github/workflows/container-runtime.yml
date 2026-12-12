@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: touch .env
-      - run: docker compose -f docker-compose.yml -f compose.runtime.yml config --quiet
+      - run: OMNIGRID_RUNTIME_TOKEN=compose-validation-token docker compose -f docker-compose.yml -f compose.runtime.yml config --quiet
 
   engine-smoke:
     runs-on: ubuntu-latest
