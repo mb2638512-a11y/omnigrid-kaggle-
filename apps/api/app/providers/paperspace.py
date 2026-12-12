@@ -235,8 +235,11 @@ class PaperspaceProvider:
             message=f"usageRate={machine.get('usageRate')}; storageRate={machine.get('storageRate')}",
         )
 
-    async def get_logs(self, execution_id: str):
+    async def get_events(self, execution_id: str):
         return await self.list_machine_events(machineId=execution_id, limit=120)
+
+    async def get_logs(self, execution_id: str):
+        return {"message": "Paperspace Machines API does not expose generic container or console logs. Use machine access/desktop settings or SSH."}
 
     async def cancel(self, execution_id: str):
         await self.stop_machine(execution_id)
