@@ -44,6 +44,7 @@ def build_default_registry() -> ProviderRegistry:
     from .huggingface import HuggingFaceJobsProvider
     from .kaggle_cli import KaggleCLIProvider
     from .modal import ModalSandboxProvider
+    from .paperspace import PaperspaceProvider
     from .oci import OCIDataScienceProvider
     from .runpod import RunPodProvider
     from .vast_ai import VastAIProvider
@@ -124,6 +125,12 @@ def build_default_registry() -> ProviderRegistry:
             config=credentials.get("config"),
             compartment_id=credentials["compartment_id"],
             signer=credentials.get("signer"), **opts
+        ),
+    )
+    registry.register(
+        "paperspace",
+        lambda credentials, **opts: PaperspaceProvider(
+            api_token=credentials["api_token"], **opts
         ),
     )
     registry.register(
