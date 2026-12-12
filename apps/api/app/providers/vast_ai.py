@@ -21,10 +21,11 @@ class VastAIProvider:
     name = "vast_ai"
 
     def __init__(self, api_key: str, client: httpx.AsyncClient | None = None,
-                 base_url: str = "https://cloud.vast.ai"):
+                 base_url: str = "https://cloud.vast.ai", sdk: Any = None):
         if not api_key:
             raise ValueError("A user-authorized Vast.ai API key is required.")
         self.api_key = api_key
+        self._sdk = sdk
         self.client = client or httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
@@ -35,6 +36,25 @@ class VastAIProvider:
     async def close(self):
         if self._owns_client:
             await self.client.aclose()
+
+    def _sdk_client(self):
+        if self._sdk is None:
+            try:
+                from vastai import VastAI
+            except ImportError as exc:
+                raise RuntimeError("Install vastai to enable start/stop instance controls.") from exc
+            self._sdk = VastAI(api_key=self.api_key)
+        return self._sdk
+
+    async def start_instance(self, instance_id: str):
+        return await __import__("asyncio").to_thread(
+            self._sdk_client().start_instance, id=int(instance_id)
+        )
+
+    async def stop_instance(self, instance_id: str):
+        return await __import__("asyncio").to_thread(
+            self._sdk_client().stop_instance, id=int(instance_id)
+        )
 
     async def _request(self, method: str, path: str, **kwargs):
         response = await self.client.request(method, path, **kwargs)
@@ -99,7 +119,7 @@ class VastAIProvider:
                 accelerator=str(gpu_name) if gpu_name else None,
                 cpu_cores=float(row["cpu_cores"]) if row.get("cpu_cores") is not None else None,
                 memory_gib=float(row["cpu_ram"]) if row.get("cpu_ram") is not None else None,
-                accelerator_memory_gib=float(row["gpu_ram"]) if row.get("gpu_ram") is not None else None,
+                accelerator_memory_gib=(float(row["gpu_ram"]) / 1024.0) if row.get("gpu_ram") is not None else None,
                 region=str(region) if region else None,
                 available=bool(row.get("rentable", False)),
                 observed_at=datetime.now(timezone.utc),
@@ -164,8 +184,9 @@ class VastAIProvider:
         raise NotImplementedError("Vast.ai instance logs are accessed through the instance connection/SSH surface.")
 
     async def cancel(self, execution_id: str):
-        # Reversible stop is provider-specific; require explicit update body until verified.
-        raise NotImplementedError("Use update_instance with a provider-approved stop action; no generic cancel mapping is assumed.")
+        # Vast's official Python SDK maps stop_instance to the provider's reversible stop action.
+        await self.stop_instance(execution_id)
+        return True
 
     async def collect_outputs(self, execution_id: str):
         return []
