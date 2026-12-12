@@ -7,6 +7,7 @@ and spend ceiling for any compute provisioning.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -64,7 +65,7 @@ class ModalSandboxProvider:
             "sandbox": ["create", "list", "get", "poll", "wait", "terminate", "exec", "detach"],
             "resources": ["gpu", "cpu", "memory", "cloud", "region"],
             "runtime": ["gvisor", "vm"],
-            "storage": ["named_volumes", "cloud_bucket_mounts", "filesystem_snapshots"],
+            "storage": ["named_volume_list_create_delete", "named_volume_mounts", "filesystem_snapshots"],
             "network": ["block_network", "encrypted_ports", "http2_ports", "unencrypted_ports", "outbound_policy", "connect_tokens"],
             "observability": ["sandbox_logs", "stdout", "stderr", "return_code", "app_stats", "workspace_billing_rates", "billing_reports"],
             "quota": "live capacity is scheduler-controlled; no universal remaining GPU-hour quota",
@@ -123,7 +124,7 @@ class ModalSandboxProvider:
         if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
             raise ValueError("A finite max_runtime_minutes is required.")
         allowed = {
-            "image", "gpu", "cpu", "memory_mib", "timeout", "idle_timeout",
+            "image", "registry_secret_name", "gpu", "cpu", "memory_mib", "timeout", "idle_timeout",
             "region", "cloud", "workdir", "env", "volume_mounts",
             "secret_names", "encrypted_ports", "h2_ports", "unencrypted_ports",
             "runtime", "block_network", "name",
@@ -136,10 +137,14 @@ class ModalSandboxProvider:
             sdk.App.lookup, self.app_name, client=client, create_if_missing=True
         )
         image_name = payload.pop("image", "python:3.12-slim")
-        image = sdk.Image.from_registry(image_name)
+        registry_secret_name = payload.pop("registry_secret_name", None)
+        registry_secret = sdk.Secret.from_name(registry_secret_name, client=client) if registry_secret_name else None
+        image = sdk.Image.from_registry(image_name, secret=registry_secret)
         volume_mounts = payload.pop("volume_mounts", {})
         if not isinstance(volume_mounts, dict):
             raise ValueError("volume_mounts must map absolute mount paths to existing Modal Volume names.")
+        if any(not isinstance(path, str) or not path.startswith("/") or path == "/" for path in volume_mounts):
+            raise ValueError("Volume mount paths must be absolute non-root paths.")
         volumes = {
             mount_path: sdk.Volume.from_name(volume_name, client=client)
             for mount_path, volume_name in volume_mounts.items()
@@ -153,7 +158,9 @@ class ModalSandboxProvider:
             workload.max_runtime_minutes * 60,
         )
         memory = payload.pop("memory_mib", None)
-        sandbox_name = payload.pop("name", None) or ("og-" + workload.job_id.replace("_", "-")[:56])
+        sandbox_name = payload.pop("name", None) or ("og-" + re.sub(r"[^A-Za-z0-9._-]", "-", workload.job_id)[:56])
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", sandbox_name):
+            raise ValueError("Modal Sandbox name must be 1-64 valid alphanumeric/dash/dot/underscore characters.")
         sandbox = await asyncio.to_thread(
             sdk.Sandbox.create,
             *command,
@@ -201,6 +208,35 @@ class ModalSandboxProvider:
         sandbox = self._sandbox(execution_id)
         image = await asyncio.to_thread(sandbox.snapshot_directory, path, ttl=ttl_seconds)
         return {"image_id": image.object_id, "ttl_seconds": ttl_seconds}
+
+    async def list_volumes(self):
+        sdk, client = self._modal(), self._get_client()
+        return await asyncio.to_thread(sdk.Volume.objects.list, client=client)
+
+    async def create_volume(self, name: str, *, estimated_storage_cost_usd: float | None = None,
+                            max_cost_usd: float | None = None,
+                            paid_compute_approved: bool = False):
+        self._require_spend_approval(paid_compute_approved, estimated_storage_cost_usd, max_cost_usd)
+        sdk, client = self._modal(), self._get_client()
+        await asyncio.to_thread(sdk.Volume.objects.create, name, allow_existing=True, client=client)
+        return {"name": name, "created_or_existing": True}
+
+    async def delete_volume(self, name: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a Modal Volume permanently removes stored data.")
+        sdk, client = self._modal(), self._get_client()
+        return await asyncio.to_thread(sdk.Volume.objects.delete, name, client=client)
+
+    async def get_tunnels(self, execution_id: str):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(sandbox.tunnels)
+
+    async def create_connect_token(self, execution_id: str, port: int = 8080,
+                                   user_metadata: dict[str, Any] | None = None):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(
+            sandbox.create_connect_token, user_metadata=user_metadata, port=port
+        )
 
     async def collect_outputs(self, execution_id: str):
         return []
