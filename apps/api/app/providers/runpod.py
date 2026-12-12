@@ -50,8 +50,9 @@ class RunPodProvider:
             "pods": ["create", "list", "get", "update", "start", "stop", "restart", "reset", "delete"],
             "serverless": ["endpoint list", "create", "get", "update", "delete"],
             "templates": ["list", "create"],
-            "network_volumes": "separate API resource; adapter expansion pending",
-            "billing": "separate API resource; adapter expansion pending",
+            "network_volumes": ["list", "get", "create", "update", "delete"],
+            "container_registry_auth": ["list", "get", "create", "delete"],
+            "billing": ["pods", "serverless_endpoints", "network_volumes"],
             "hardware_catalog": "not exposed by this Pod adapter",
             "quota": "account limits not verified by this adapter",
         }
@@ -154,6 +155,77 @@ class RunPodProvider:
         if not isinstance(template_input, dict) or not template_input:
             raise ValueError("TemplateCreateInput must be a non-empty object.")
         return await self._request("POST", "/templates", json=template_input)
+
+    async def list_network_volumes(self):
+        return await self._request("GET", "/networkvolumes")
+
+    async def get_network_volume(self, volume_id: str):
+        return await self._request("GET", f"/networkvolumes/{volume_id}")
+
+    async def create_network_volume(self, volume_input: dict[str, Any], *,
+                                    paid_compute_approved: bool = False,
+                                    estimated_total_usd: float | None = None,
+                                    max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
+        if not isinstance(volume_input, dict) or not {"name", "size", "dataCenterId"} <= set(volume_input):
+            raise ValueError("NetworkVolumeCreateInput requires name, size and dataCenterId.")
+        size = int(volume_input["size"])
+        if not 1 <= size <= 4000:
+            raise ValueError("RunPod network volume size must be between 1 and 4000 GB.")
+        return await self._request("POST", "/networkvolumes", json=volume_input)
+
+    async def update_network_volume(self, volume_id: str, changes: dict[str, Any], *,
+                                    paid_compute_approved: bool = False,
+                                    estimated_total_usd: float | None = None,
+                                    max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("NetworkVolumeUpdateInput must be a non-empty object.")
+        return await self._request("PATCH", f"/networkvolumes/{volume_id}", json=changes)
+
+    async def delete_network_volume(self, volume_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a network volume permanently deletes its stored data.")
+        return await self._request("DELETE", f"/networkvolumes/{volume_id}")
+
+    async def list_registry_auths(self):
+        return await self._request("GET", "/containerregistryauth")
+
+    async def get_registry_auth(self, auth_id: str):
+        return await self._request("GET", f"/containerregistryauth/{auth_id}")
+
+    async def create_registry_auth(self, auth_input: dict[str, Any]):
+        if not isinstance(auth_input, dict) or not auth_input:
+            raise ValueError("ContainerRegistryAuthCreateInput must be a non-empty object.")
+        # Secret fields are sent directly to RunPod; never persist or log this body.
+        return await self._request("POST", "/containerregistryauth", json=auth_input)
+
+    async def delete_registry_auth(self, auth_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a container registry credential requires confirmation.")
+        return await self._request("DELETE", f"/containerregistryauth/{auth_id}")
+
+    async def get_pod_billing(self, **filters):
+        allowed = {"bucketSize", "endTime", "gpuTypeId", "grouping", "podId", "startTime"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported Pod billing filters: {sorted(unknown)}")
+        return await self._request("GET", "/billing/pods", params=filters)
+
+    async def get_endpoint_billing(self, **filters):
+        allowed = {"bucketSize", "dataCenterId", "endpointId", "endTime", "gpuTypeId",
+                   "grouping", "imageName", "startTime", "templateId"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported endpoint billing filters: {sorted(unknown)}")
+        return await self._request("GET", "/billing/endpoints", params=filters)
+
+    async def get_network_volume_billing(self, **filters):
+        allowed = {"bucketSize", "endTime", "startTime"}
+        unknown = set(filters) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported network-volume billing filters: {sorted(unknown)}")
+        return await self._request("GET", "/billing/networkvolumes", params=filters)
 
     async def discover_capacity(self):
         return []
