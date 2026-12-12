@@ -82,12 +82,13 @@
       "persistent_storage": "external bucket/volume for durable checkpoints",
       "source": "https://huggingface.co/docs/hub/jobs-configuration",
       "implemented_controls": [
-        "job_submit_inspect_list_logs_metrics_cancel_rerun",
-        "hardware_discovery",
-        "timeouts_retries",
+        "job_submit_list_inspect_logs_metrics_cancel_rerun",
+        "hardware_and_price_discovery",
+        "scheduled_jobs_create_inspect_pause_resume_delete_trigger",
+        "update_exposed_ports",
+        "update_labels",
         "volumes",
         "ssh",
-        "exposed_ports",
         "network_groups"
       ]
     },
@@ -107,9 +108,12 @@
       "persistent_storage": "container/volume/network storage",
       "source": "https://github.com/runpod/docs/blob/main/accounts-billing/billing.mdx",
       "implemented_controls": [
-        "pod_list_create_get_update_start_stop_restart_reset_delete",
-        "serverless_endpoint_list_create_get_update_delete",
-        "template_list_create"
+        "pod_lifecycle",
+        "serverless_endpoint_lifecycle",
+        "templates",
+        "network_volumes",
+        "container_registry_auth",
+        "pod_endpoint_storage_billing"
       ]
     },
     {
@@ -128,8 +132,9 @@
       "persistent_storage": "instance storage; delete instance to stop storage billing",
       "source": "https://github.com/vast-ai/docs/blob/main/guides/instances/pricing.mdx",
       "implemented_controls": [
-        "offer_search",
-        "instance_create_list_update_destroy"
+        "live_offer_search_and_capacity_normalization",
+        "instance_create_list_update_start_stop_destroy",
+        "per_second_compute_pricing_offer_quote"
       ]
     },
     {
