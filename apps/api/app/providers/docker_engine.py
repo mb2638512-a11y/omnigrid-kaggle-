@@ -60,17 +60,53 @@ class DockerEngineProvider:
             "gpu": "Docker device requests when host runtime exposes compatible GPU devices",
         }
 
+    async def get_host_usage(self):
+        client = self._get_client()
+        info = await asyncio.to_thread(client.info)
+        running = await asyncio.to_thread(
+            client.containers.list, all=True, filters={"status": "running"}
+        )
+        reserved_cpu = 0.0
+        reserved_memory = 0
+        reserved_gpu = 0
+        for container in running:
+            await asyncio.to_thread(container.reload)
+            host = container.attrs.get("HostConfig", {})
+            nano_cpus = host.get("NanoCpus") or 0
+            if nano_cpus:
+                reserved_cpu += float(nano_cpus) / 1_000_000_000
+            elif host.get("CpuQuota") and host.get("CpuPeriod"):
+                reserved_cpu += float(host["CpuQuota"]) / float(host["CpuPeriod"])
+            reserved_memory += int(host.get("Memory") or 0)
+            for request in host.get("DeviceRequests") or []:
+                if "gpu" in str(request.get("Capabilities", [])).lower():
+                    count = request.get("Count", 0)
+                    reserved_gpu += max(0, int(count)) if int(count) > 0 else 0
+        total_cpu = float(info.get("NCPU") or 0)
+        total_memory = int(info.get("MemTotal") or 0)
+        return {
+            "total_cpu_cores": total_cpu, "reserved_cpu_cores": reserved_cpu,
+            "available_cpu_cores_estimate": max(0.0, total_cpu - reserved_cpu),
+            "total_memory_bytes": total_memory, "reserved_memory_bytes": reserved_memory,
+            "available_memory_bytes_estimate": max(0, total_memory - reserved_memory),
+            "reserved_gpu_count": reserved_gpu,
+            "running_containers": len(running),
+        }
+
     async def discover_capacity(self):
         info = await asyncio.to_thread(self._get_client().info)
-        cpu = info.get("NCPU")
-        mem = info.get("MemTotal")
+        usage = await self.get_host_usage()
+        cpu = usage["available_cpu_cores_estimate"]
+        mem = usage["available_memory_bytes_estimate"]
         return [CapacityOffer(
             provider=self.name, resource=ResourceKind.CPU,
-            accelerator=None, cpu_cores=float(cpu) if cpu is not None else None,
-            memory_gib=(float(mem) / (1024 ** 3)) if mem is not None else None,
-            accelerator_memory_gib=None, region=None, available=True,
+            accelerator=None, cpu_cores=cpu,
+            memory_gib=(float(mem) / (1024 ** 3)),
+            accelerator_memory_gib=None, region=None,
+            available=cpu > 0 and mem > 0,
             observed_at=datetime.now(timezone.utc),
-            limitations=(f"docker_host:{self.docker_host or 'local'}",),
+            limitations=(f"docker_host:{self.docker_host or 'local'}",
+                         "capacity_is_reserved_resource_estimate_not_live_cpu_load"),
             cost_per_hour_usd=None,
         )]
 
