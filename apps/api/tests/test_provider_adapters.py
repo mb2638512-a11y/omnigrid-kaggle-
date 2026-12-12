@@ -735,3 +735,141 @@ async def test_colab_enterprise_runtime_delete_requires_confirmation():
         await provider.delete_runtime("runtime-1")
     await client.aclose()
     await compute_client.aclose()
+
+
+
+class FakeDockerContainer:
+    def __init__(self):
+        self.id = "docker-container-1"
+        self.status = "running"
+        self.attrs = {"State": {"Status": "running", "ExitCode": None}}
+        self.stopped = False
+
+    def reload(self):
+        return None
+
+    def logs(self, **kwargs):
+        return b"docker worker log"
+
+    def stats(self, **kwargs):
+        return {"cpu_stats": {"cpu_usage": {"total_usage": 100}}}
+
+    def stop(self, timeout=10):
+        self.stopped = True
+        self.status = "exited"
+
+    def restart(self, timeout=10):
+        self.status = "running"
+
+    def remove(self, **kwargs):
+        return None
+
+    def exec_run(self, command, demux=False):
+        return SimpleNamespace(exit_code=0, output=(b"stdout", b"stderr"))
+
+
+class FakeDockerManager:
+    def __init__(self):
+        self.created = None
+        self.container = FakeDockerContainer()
+
+    def create(self, **kwargs):
+        self.created = kwargs
+        return self.container
+
+    def get(self, container_id):
+        return self.container
+
+    def list(self, **kwargs):
+        return [self.container]
+
+
+class FakeDockerImages:
+    def list(self):
+        return [SimpleNamespace(tags=["python:3.12-slim"])]
+
+    def pull(self, image):
+        return image
+
+
+class FakeDockerVolumes:
+    def get(self, name):
+        return SimpleNamespace(name=name)
+
+    def list(self):
+        return []
+
+
+class FakeDockerClient:
+    def __init__(self):
+        self.containers = FakeDockerManager()
+        self.images = FakeDockerImages()
+        self.volumes = FakeDockerVolumes()
+
+    def info(self):
+        return {"NCPU": 8, "MemTotal": 16 * 1024 ** 3}
+
+    def close(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_docker_engine_submit_applies_security_and_resource_limits():
+    from app.providers.docker_engine import DockerEngineProvider
+
+    client = FakeDockerClient()
+    provider = DockerEngineProvider(client=client, allowed_images={"python:3.12-slim"})
+    request = WorkloadRequest(
+        job_id="local-job-1", resource=ResourceKind.CPU, max_runtime_minutes=30,
+        max_cost_usd=0,
+        payload={
+            "image": "python:3.12-slim", "command": ["python", "-c", "print(1)"],
+            "cpu_cores": 2, "memory_mib": 2048, "pids_limit": 128,
+            "network": "none", "volume_mounts": {"/data": "models-volume"},
+        },
+    )
+    ref = await provider.submit(request)
+    assert ref.execution_id == "docker-container-1"
+    config = client.containers.created
+    assert config["privileged"] is False
+    assert config["read_only"] is True
+    assert config["cap_drop"] == ["ALL"]
+    assert config["security_opt"] == ["no-new-privileges:true"]
+    assert config["nano_cpus"] == 2_000_000_000
+    assert config["mem_limit"] == "2048m"
+    assert config["volumes"]["models-volume"]["bind"] == "/data"
+    assert "ports" in config and config["ports"] is None
+    assert (await provider.get_status(ref.execution_id)).state == "running"
+    assert "docker worker log" in await provider.get_logs(ref.execution_id)
+    assert await provider.cancel(ref.execution_id) is True
+
+
+@pytest.mark.asyncio
+async def test_docker_engine_blocks_unapproved_image_and_insecure_rootfs():
+    from app.providers.docker_engine import DockerEngineProvider
+
+    provider = DockerEngineProvider(client=FakeDockerClient())
+    base = dict(job_id="docker-job-2", resource=ResourceKind.CPU, max_runtime_minutes=10, max_cost_usd=0)
+    with pytest.raises(PermissionError):
+        await provider.submit(WorkloadRequest(**base, payload={
+            "image": "evil:latest", "command": ["sh", "-c", "id"],
+        }))
+    with pytest.raises(PermissionError):
+        await provider.submit(WorkloadRequest(**base, payload={
+            "image": "python:3.12-slim", "command": ["python", "-c", "pass"],
+            "read_only": False,
+        }))
+
+
+@pytest.mark.asyncio
+async def test_docker_engine_host_capacity_and_volume_delete_confirmation():
+    from app.providers.docker_engine import DockerEngineProvider
+
+    provider = DockerEngineProvider(docker_host="ssh://worker@example.com", client=FakeDockerClient(),
+                                    provider_id="ssh_vps")
+    offer = (await provider.discover_capacity())[0]
+    assert offer.cpu_cores == 8
+    assert offer.memory_gib == 16
+    assert offer.provider == "ssh_vps"
+    with pytest.raises(PermissionError):
+        await provider.delete_volume("models-volume")
