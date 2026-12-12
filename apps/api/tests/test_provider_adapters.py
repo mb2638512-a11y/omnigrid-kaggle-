@@ -835,6 +835,7 @@ async def test_docker_engine_submit_applies_security_and_resource_limits():
     assert config["read_only"] is True
     assert config["cap_drop"] == ["ALL"]
     assert config["security_opt"] == ["no-new-privileges:true"]
+    assert config["user"] == "10001:10001"
     assert config["nano_cpus"] == 2_000_000_000
     assert config["mem_limit"] == "2048m"
     assert config["volumes"]["models-volume"]["bind"] == "/data"
@@ -873,3 +874,20 @@ async def test_docker_engine_host_capacity_and_volume_delete_confirmation():
     assert offer.provider == "ssh_vps"
     with pytest.raises(PermissionError):
         await provider.delete_volume("models-volume")
+
+
+
+@pytest.mark.asyncio
+async def test_docker_engine_rejects_root_and_unapproved_runtime():
+    from app.providers.docker_engine import DockerEngineProvider
+
+    provider = DockerEngineProvider(client=FakeDockerClient())
+    base = dict(job_id="docker-job-3", resource=ResourceKind.CPU, max_runtime_minutes=10, max_cost_usd=0)
+    with pytest.raises(PermissionError):
+        await provider.submit(WorkloadRequest(**base, payload={
+            "image": "python:3.12-slim", "command": ["python", "-c", "pass"], "user": "root",
+        }))
+    with pytest.raises(PermissionError):
+        await provider.submit(WorkloadRequest(**base, payload={
+            "image": "python:3.12-slim", "command": ["python", "-c", "pass"], "runtime": "privileged",
+        }))
