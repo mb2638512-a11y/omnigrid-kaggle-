@@ -905,7 +905,7 @@ async def test_runpod_cli_logs_and_serverless_controls():
 
     async def cli_runner(args, env, timeout):
         calls.append((args, env, timeout))
-        if args == ["version"]:
+        if args == ["--version"]:
             return SimpleNamespace(returncode=0, stdout="runpodctl version v2.10.0", stderr="")
         if args[:2] == ["pod", "logs"]:
             return SimpleNamespace(returncode=0, stdout='{"source":"container","message":"hello"}\n', stderr="")
