@@ -7,12 +7,13 @@ pytestmark = pytest.mark.skipif(
     reason="set OMNIGRID_RUN_DOCKER_INTEGRATION=1 to use a real Docker Engine",
 )
 
-os.environ.setdefault("OMNIGRID_RUNTIME_TOKEN", "integration-test-token")
+TOKEN = os.getenv("OMNIGRID_RUNTIME_TOKEN", "integration-test-token")
+os.environ.setdefault("OMNIGRID_RUNTIME_TOKEN", TOKEN)
 
 from app import main
 
 client = TestClient(main.app)
-headers = {"Authorization": "Bearer integration-test-token"}
+headers = {"Authorization": f"Bearer {TOKEN}"}
 
 
 def test_real_engine_create_list_logs_stop_restart_delete():
