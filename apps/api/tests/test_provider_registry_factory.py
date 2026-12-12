@@ -6,9 +6,9 @@ from app.providers.registry import build_default_registry, ProviderNotImplemente
 
 def test_default_registry_only_advertises_executable_adapters():
     registry = build_default_registry()
-    assert {"google_colab", "huggingface_jobs", "runpod", "vast_ai"} <= set(registry.available())
+    assert {"google_colab", "huggingface_jobs", "runpod", "vast_ai", "modal"} <= set(registry.available())
     with pytest.raises(ProviderNotImplementedError):
-        registry.create("modal", {"token": "not-used"})
+        registry.create("azure_ml", {"token": "not-used"})
 
 
 def test_registry_requires_vault_supplied_credentials():
