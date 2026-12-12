@@ -1,0 +1,54 @@
+# Executable provider adapter status
+
+Snapshot: 2026-12-12.
+
+## Implemented adapter modules in this branch
+
+| Provider | Module | Implemented control surface | Not yet connected / limitations |
+|---|---|---|---|
+| Kaggle | `providers/kaggle.py` (base branch) | Official CLI kernel list/status/logs, push/update, quota parsing where available, checkpoint flow | Account credentials currently configured at service level; verified CLI does not expose a general stop/cancel action. |
+| Google Colab | `providers/colab_mcp.py` | Official MCP runtime specs, list/create/get/delete runtime, list/create/delete sessions, execute code with resumable execution IDs | Needs user OAuth token and API authorization. No generic job logs or universal quota snapshot. Runtime delete destroys files/sessions. |
+| Hugging Face Jobs | `providers/huggingface.py` | Official SDK job submit, hardware availability, inspect, logs, metrics, cancel, rerun; native job options include timeout, scheduling timeout, attempts, env/secrets, volumes, SSH, exposed ports, network groups | Requires user token and positive account credit balance. Cost estimate/remaining credit is not queried; paid jobs require caller-supplied live quote and explicit approval. Artifact download requires explicit HF Bucket volume configuration. |
+| RunPod | `providers/runpod.py` | Official published REST OpenAPI Pod list/create/get/update/start/stop/restart/reset/delete | Current published OpenAPI uses REST v1; vendor announced v2 public beta separately. Adapter does not yet include Serverless, volumes, templates, registry credentials, hardware catalog or billing. No quota snapshot. |
+| Vast.ai | `providers/vast_ai.py` | Official REST API offer search, instance list/update/destroy/create from explicit native body | Requires live offer quote and user-approved spend. No verified generic stop/cancel or logs mapping. No universal GPU-hour quota. |
+
+## Credential boundary
+
+These adapter classes take credentials in their constructors. They do not write tokens to disk, database, logs, GitHub, or environment variables. The provider factory in `providers/registry.py` creates adapters from credential objects supplied by a future tenant-scoped encrypted secret vault.
+
+The current API still uses a temporary single bearer-token gate and has no multi-tenant credential vault. Therefore these adapters are library-level components, not yet available as dashboard buttons or public REST endpoints. Do not pass API keys in job payloads or query strings.
+
+## Provider-specific operating details
+
+### Google Colab MCP
+- Discover eligible specs using `list_runtime_specs` before runtime creation.
+- Reuse runtimes; create separate sessions for independent state.
+- Calls to a session serialize. Use a new UUID `executionId` per execution. If an execution returns DEADLINE_EXCEEDED/UNAVAILABLE, reattach with the same session and executionId rather than issuing a duplicate.
+- `delete_session` aborts its execution and discards kernel state, but leaves files on the runtime.
+- `delete_runtime` deletes files and sessions; require explicit user confirmation.
+- File transfer uses the short-lived connectionInfo proxy token and URL; refresh via `get_runtime`. Keep each transfer under 50MB, chunk larger files.
+- Official docs: https://developers.google.com/colab/api/reference/mcp
+
+### Hugging Face Jobs
+- Job timeout defaults to 30 minutes; configure an explicit timeout. Scheduling timeout is separate (5 seconds to 1 day).
+- Jobs can inspect status, fetch logs/metrics, cancel, rerun, expose ports, attach volumes, and enable SSH.
+- Retry starts from scratch unless the user's workload restores a checkpoint from a mounted bucket.
+- Official docs: https://huggingface.co/docs/huggingface_hub/en/guides/jobs
+
+### RunPod
+- This adapter follows the currently published REST OpenAPI at https://rest.runpod.io/v1.
+- Vendor's REST API v2 is public beta; keep it a separate adapter/version until the official OpenAPI and account tests are pinned.
+- Pod stop is reversible and does not equal delete; storage charges may continue. Delete requires explicit confirmation.
+- Official docs: https://github.com/runpod/docs/blob/main/api-reference/openapi.json
+
+### Vast.ai
+- Offer prices and availability are live marketplace data. Re-query at launch.
+- Instance destroy is destructive; stopped/persistent storage can continue to cost money.
+- The create request body is provider-native and must be assembled from a reviewed current offer.
+- Official docs: https://vast.ai/developers/api
+
+## Next integration work
+1. Add tenant-scoped encrypted credential storage, connection tests, revoke and audit.
+2. Add provider API routes/UI for the four adapters with strict operation allowlists.
+3. Add live tests only after the account owner connects credentials and approves test resource budgets.
+4. Implement Modal, AWS Batch, Azure ML, OCI Data Science, Colab Enterprise, Docker/VPS worker adapters individually.
