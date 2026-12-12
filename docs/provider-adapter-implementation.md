@@ -10,6 +10,7 @@ Snapshot: 2026-12-12.
 | Google Colab | `providers/colab_mcp.py` | Official MCP runtime specs, list/create/get/delete runtime, subscription tier, list/create/delete sessions, execute code with resumable execution IDs, runtime file upload/download, directory creation and chunked uploads | Needs user OAuth token and API authorization. No generic job logs or universal quota snapshot. Runtime delete destroys files/sessions. |
 | Hugging Face Jobs | `providers/huggingface.py` | Official SDK job submit, hardware availability and per-minute rates, list/inspect, logs, metrics, cancel, rerun, exposed-port and label updates; scheduled job create/inspect/suspend/resume/delete/trigger; native options include timeout, scheduling timeout, attempts, env/secrets, volumes, SSH, exposed ports, network groups | Requires user token and positive account credit balance. Cost estimate/remaining credit is not queried; paid jobs require caller-supplied live quote and explicit approval. Artifact download requires explicit HF Bucket volume configuration. |
 | RunPod | `providers/runpod.py` | Official published REST OpenAPI Pod list/create/get/update/start/stop/restart/reset/delete; Serverless endpoint list/create/get/update/delete; template list/create; network volume list/get/create/update/delete; container registry auth list/get/create/delete; Pod, endpoint and network-volume billing history | Current published OpenAPI uses REST v1; vendor announced v2 public beta separately. Hardware catalog and account quota snapshot are not exposed by this adapter. Compute/storage-changing operations require a live cost quote, user approval and hard budget. |
+| Modal | `providers/modal.py` | Official Python SDK Sandbox create/list/get/poll/wait/terminate/exec, GPU/CPU/memory/cloud/region/runtime, named Volumes, registry Secrets, filesystem snapshots, tunnels/connect tokens, logs, workspace billing rates/reports | Uses Sandboxes, not Modal Functions autoscaling. A separate Functions adapter is needed for function pools, autoscaling and per-function concurrency. No universal remaining GPU-hour quota. Requires Modal API token pair and a live cost quote for provisioning. |
 | Vast.ai | `providers/vast_ai.py` | Official REST API offer search and normalization, instance list/create/update/destroy, plus official Python SDK start/stop | Requires live offer quote and user-approved spend. No verified generic stop/cancel or logs mapping. No universal GPU-hour quota. |
 
 ## Credential boundary
@@ -43,6 +44,12 @@ The current API still uses a temporary single bearer-token gate and has no multi
 - Pod start/restart/update, Serverless endpoint create/update, and network volume create/update require a live cost estimate, explicit approval and a budget ceiling. Pod stop does not delete attached storage. Network-volume delete permanently removes stored data.
 - Official docs: https://github.com/runpod/docs/blob/main/api-reference/openapi.json
 
+### Modal
+- The adapter provisions isolated Modal Sandboxes from registry images; it can select GPU, CPU, RAM, cloud, region, gVisor or VM runtime, ports, environment, Secrets and named Volumes.
+- Sandboxes can be reattached by object ID, polled, terminated, executed into, snapshotted and inspected through logs/tunnels. Volume changes must be committed from inside the container to become visible to other workers.
+- Modal Sandbox execution does not expose a universal GPU quota. Capacity is decided by Modal at scheduling time; use workspace billing rates/reports and explicit budgets.
+- The VM runtime can support Docker-oriented workloads, but this is a Modal Sandbox runtime, not a general persistent VM host.
+- Official docs: https://modal.com/docs/sdk/py/latest/Sandbox, https://modal.com/docs/sdk/py/latest/Client, https://modal.com/docs/sdk/py/latest/Volume
 ### Vast.ai
 - Offer prices and availability are live marketplace data. Re-query at launch.
 - Instance start/stop uses the official Python SDK. Instance destroy is destructive; stopped/persistent storage can continue to cost money.
