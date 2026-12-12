@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -133,9 +134,10 @@ class OCIDataScienceProvider:
             except ImportError as exc:
                 raise RuntimeError("Install oci to create OCI job templates.") from exc
             details = oci.data_science.models.CreateJobDetails(**job_details)
+            base_key = workload.idempotency_key or workload.job_id
             created = await asyncio.to_thread(
                 self.client.create_job, details,
-                opc_retry_token=workload.idempotency_key,
+                opc_retry_token=str(uuid.uuid5(uuid.NAMESPACE_URL, base_key + ":job")),
             )
             job_id = self._data(created).id
         if not job_id:
@@ -149,9 +151,10 @@ class OCIDataScienceProvider:
         except ImportError as exc:
             raise RuntimeError("Install oci to create OCI job runs.") from exc
         run_details = oci.data_science.models.CreateJobRunDetails(**job_run_details)
+        base_key = workload.idempotency_key or workload.job_id
         response = await asyncio.to_thread(
             self.client.create_job_run, run_details,
-            opc_retry_token=workload.idempotency_key,
+            opc_retry_token=str(uuid.uuid5(uuid.NAMESPACE_URL, base_key + ":job-run")),
         )
         run = self._data(response)
         return ExecutionRef(
