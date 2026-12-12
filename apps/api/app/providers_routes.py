@@ -48,38 +48,67 @@ class ProviderConnectionRequest(BaseModel):
         return value
 
 
+def _count_items(payload: Any, *keys: str) -> int:
+    if isinstance(payload, list):
+        return len(payload)
+    if isinstance(payload, dict):
+        for key in keys:
+            value = payload.get(key)
+            if isinstance(value, (list, dict)):
+                return len(value)
+        for key in ("data", "items", "value", "results"):
+            value = payload.get(key)
+            if isinstance(value, (list, dict)):
+                return len(value)
+    return 0
+
+
 async def _probe(provider_id: str, adapter: Any):
-    """Read-only, provider-specific authentication/connection diagnostic."""
+    """Read-only provider diagnostic. Return summaries, never raw resource objects."""
     if provider_id == "kaggle":
-        return await adapter.validate_credentials()
+        result = await adapter.validate_credentials()
+        return {"valid": bool(result.get("valid")), "username": result.get("username")}
     if provider_id == "google_colab":
         specs = await adapter.list_runtime_specs()
         subscription = await adapter.get_subscription()
-        return {"runtime_specs": specs, "subscription": subscription}
+        return {"runtime_spec_count": _count_items(specs, "runtimeSpecs", "runtime_specs"),
+                "subscription": subscription}
     if provider_id == "colab_enterprise":
-        return await adapter.list_runtime_templates(pageSize=1)
+        result = await adapter.list_runtime_templates(pageSize=1)
+        return {"runtime_template_count": _count_items(result, "notebookRuntimeTemplates")}
     if provider_id == "huggingface_jobs":
-        return await adapter.discover_capacity()
+        result = await adapter.discover_capacity()
+        return {"hardware_offer_count": len(result)}
     if provider_id == "runpod":
-        return await adapter.list_pods()
+        result = await adapter.list_pods()
+        return {"pod_count": _count_items(result, "pods")}
     if provider_id == "vast_ai":
-        return await adapter.list_instances()
+        result = await adapter.list_instances()
+        return {"instance_count": _count_items(result, "instances")}
     if provider_id == "modal":
-        return await adapter.get_billing_rates()
+        result = await adapter.get_billing_rates()
+        return {"billing_rates_available": bool(result)}
     if provider_id == "aws_batch":
-        return await adapter.list_job_queues()
+        result = await adapter.list_job_queues()
+        return {"job_queue_count": _count_items(result, "jobQueues")}
     if provider_id == "azure_ml":
-        return await adapter.list_jobs()
+        result = await adapter.list_jobs()
+        return {"job_count": _count_items(result, "value")}
     if provider_id == "oci":
-        return await adapter.list_jobs(limit=1)
+        result = await adapter.list_jobs(limit=1)
+        return {"job_count": _count_items(result, "items")}
     if provider_id == "vertex_ai":
-        return await adapter.list_custom_jobs(pageSize=1)
+        result = await adapter.list_custom_jobs(pageSize=1)
+        return {"custom_job_count": _count_items(result, "customJobs")}
     if provider_id == "lambda_cloud":
-        return await adapter.list_instance_types()
+        result = await adapter.list_instance_types()
+        return {"instance_type_count": _count_items(result, "data")}
     if provider_id == "paperspace":
-        return await adapter.list_machines(limit=1)
+        result = await adapter.list_machines(limit=1)
+        return {"machine_count": _count_items(result, "data")}
     if provider_id in {"docker", "ssh_vps", "local_pc"}:
-        return await adapter.discover_capacity()
+        result = await adapter.discover_capacity()
+        return {"worker_capacity_offer_count": len(result)}
     raise ValueError(f"No read-only connection probe is registered for {provider_id}.")
 
 
