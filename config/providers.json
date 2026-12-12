@@ -176,7 +176,7 @@
         "sandbox_logs",
         "workspace_billing_rates_reports"
       ],
-      "limits_note": "User-supplied estimate is preflight only; no hard CPU/memory usage cap exposed by this Sandbox adapter, so strict spend ceilings require billing monitoring and scheduler termination."
+      "limits_note": "Adapter sets hard CPU and memory limits (default equal to requests); user may raise limits. Runtime timeout bounds compute time. Spend estimate is preflight, not a workspace-wide billing cap; storage/network charges need separate monitoring."
     },
     {
       "id": "aws_batch",
