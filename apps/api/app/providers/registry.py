@@ -36,6 +36,7 @@ class ProviderRegistry:
 
 
 def build_default_registry() -> ProviderRegistry:
+    from .aws_batch import AWSBatchProvider
     from .colab_mcp import ColabMCPProvider
     from .huggingface import HuggingFaceJobsProvider
     from .modal import ModalSandboxProvider
@@ -43,6 +44,15 @@ def build_default_registry() -> ProviderRegistry:
     from .vast_ai import VastAIProvider
 
     registry = ProviderRegistry()
+    registry.register(
+        "aws_batch",
+        lambda credentials, **opts: AWSBatchProvider(
+            region=credentials["region"],
+            access_key_id=credentials.get("access_key_id"),
+            secret_access_key=credentials.get("secret_access_key"),
+            session_token=credentials.get("session_token"), **opts
+        ),
+    )
     registry.register(
         "google_colab",
         lambda credentials, **opts: ColabMCPProvider(
