@@ -37,6 +37,7 @@ class ProviderRegistry:
 
 def build_default_registry() -> ProviderRegistry:
     from .aws_batch import AWSBatchProvider
+    from .azure_ml import AzureMLProvider
     from .colab_mcp import ColabMCPProvider
     from .huggingface import HuggingFaceJobsProvider
     from .modal import ModalSandboxProvider
@@ -44,6 +45,16 @@ def build_default_registry() -> ProviderRegistry:
     from .vast_ai import VastAIProvider
 
     registry = ProviderRegistry()
+    registry.register(
+        "azure_ml",
+        lambda credentials, **opts: AzureMLProvider(
+            access_token=credentials["access_token"],
+            subscription_id=credentials["subscription_id"],
+            resource_group=credentials["resource_group"],
+            workspace_name=credentials["workspace_name"],
+            region=credentials["region"], **opts
+        ),
+    )
     registry.register(
         "aws_batch",
         lambda credentials, **opts: AWSBatchProvider(
