@@ -48,8 +48,8 @@ class RunPodProvider:
         return {
             "api_version": "rest-v1-openapi",
             "pods": ["create", "list", "get", "update", "start", "stop", "restart", "reset", "delete"],
-            "serverless": "separate endpoint API; adapter expansion pending",
-            "templates": "separate API resource; adapter expansion pending",
+            "serverless": ["endpoint list", "create", "get", "update", "delete"],
+            "templates": ["list", "create"],
             "network_volumes": "separate API resource; adapter expansion pending",
             "billing": "separate API resource; adapter expansion pending",
             "hardware_catalog": "not exposed by this Pod adapter",
@@ -90,6 +90,42 @@ class RunPodProvider:
         if not confirmed:
             raise PermissionError("Deleting a RunPod Pod requires explicit confirmation.")
         return await self._request("DELETE", f"/pods/{pod_id}")
+
+    async def list_endpoints(self, include_template: bool = False, include_workers: bool = False):
+        return await self._request("GET", "/endpoints", params={
+            "includeTemplate": include_template, "includeWorkers": include_workers
+        })
+
+    async def get_endpoint(self, endpoint_id: str, include_template: bool = False,
+                          include_workers: bool = False):
+        return await self._request("GET", f"/endpoints/{endpoint_id}", params={
+            "includeTemplate": include_template, "includeWorkers": include_workers
+        })
+
+    async def create_endpoint(self, endpoint_input: dict[str, Any]):
+        if not isinstance(endpoint_input, dict) or not endpoint_input:
+            raise ValueError("EndpointCreateInput must be a non-empty object.")
+        return await self._request("POST", "/endpoints", json=endpoint_input)
+
+    async def update_endpoint(self, endpoint_id: str, changes: dict[str, Any]):
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("EndpointUpdateInput must be a non-empty object.")
+        return await self._request("PATCH", f"/endpoints/{endpoint_id}", json=changes)
+
+    async def delete_endpoint(self, endpoint_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a Serverless endpoint requires explicit confirmation.")
+        return await self._request("DELETE", f"/endpoints/{endpoint_id}")
+
+    async def list_templates(self, include_endpoint_bound_templates: bool = False):
+        return await self._request("GET", "/templates", params={
+            "includeEndpointBoundTemplates": include_endpoint_bound_templates
+        })
+
+    async def create_template(self, template_input: dict[str, Any]):
+        if not isinstance(template_input, dict) or not template_input:
+            raise ValueError("TemplateCreateInput must be a non-empty object.")
+        return await self._request("POST", "/templates", json=template_input)
 
     async def discover_capacity(self):
         return []
