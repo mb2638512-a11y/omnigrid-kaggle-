@@ -62,7 +62,7 @@ class VastAIProvider:
         )
 
     async def stop_instance(self, instance_id: str):
-        return await __import__("asyncio").to_thread(
+        return await asyncio.to_thread(
             self._sdk_client().stop_instance, id=int(instance_id)
         )
 
