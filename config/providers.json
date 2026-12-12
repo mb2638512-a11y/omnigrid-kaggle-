@@ -367,6 +367,31 @@
         "desktop_settings",
         "auto_shutdown_runtime_limit"
       ]
+    },
+    {
+      "id": "lambda_cloud",
+      "name": "Lambda Cloud GPU Instances",
+      "class": "gpu_cloud_vm",
+      "adapter_status": "implemented_lambda_cloud_api_v1_adapter_unverified_live",
+      "auth": "Lambda Cloud API key using Bearer authentication",
+      "free_tier": false,
+      "gpu": true,
+      "tpu": false,
+      "job_timeout": "No native instance job timeout; OMNIGRID stores a finite deadline and must terminate the instance",
+      "quota_visibility": "Live instance-type and region capacity; API returns explicit quota-exceeded errors but no GPU-hour balance",
+      "billing": "Live instance price_cents_per_hour; shared filesystem charges are separate and must be included in estimate",
+      "interruptible": "instances may be preempted; status reports preempted",
+      "persistent_storage": "Shared filesystems persist separately from instance local disk",
+      "source": "https://docs.lambda.com/api/cloud",
+      "implemented_controls": [
+        "instance_type_and_region_capacity_discovery",
+        "launch_list_get_restart_terminate",
+        "ssh_key_image_filesystem_and_firewall_validation",
+        "shared_filesystem_create_list_delete",
+        "firewall_rules_and_rulesets",
+        "account_identity_workspace_audit_events",
+        "private_jupyter_access_with_secret_redaction"
+      ]
     }
   ]
 }
