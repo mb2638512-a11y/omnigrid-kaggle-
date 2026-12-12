@@ -100,6 +100,9 @@ class ColabEnterpriseProvider:
     async def get_runtime(self, runtime_name: str):
         return await self._request(self.client, "GET", f"/v1/{quote(runtime_name, safe='/')}")
 
+    async def get_operation(self, operation_name: str):
+        return await self._request(self.client, "GET", f"/v1/{quote(operation_name, safe='/')}")
+
     async def create_runtime(self, runtime_body: dict[str, Any],
                              paid_compute_approved: bool = False,
                              estimated_total_usd: float | None = None,
@@ -215,18 +218,29 @@ class ColabEnterpriseProvider:
         )
 
     async def get_status(self, execution_id: str):
-        if execution_id.startswith("projects/"):
-            result = await self.get_runtime(execution_id)
-            return ExecutionStatus(execution_id=execution_id,
-                                   state=str(result.get("state", "unknown")).lower())
-        return ExecutionStatus(execution_id=execution_id, state="provisioning",
-                               message="Operation polling is pending operation-name resolution.")
+        if "/operations/" in execution_id:
+            operation = await self.get_operation(execution_id)
+            if not operation.get("done", False):
+                return ExecutionStatus(execution_id=execution_id, state="provisioning")
+            error = operation.get("error")
+            return ExecutionStatus(
+                execution_id=execution_id,
+                state="failed" if error else "succeeded",
+                message=error.get("message") if error else None,
+            )
+        runtime = await self.get_runtime(execution_id)
+        return ExecutionStatus(execution_id=execution_id,
+                               state=str(runtime.get("state", "unknown")).lower())
 
     async def cancel(self, execution_id: str):
-        if not execution_id.startswith("projects/"):
-            return False
-        await self.stop_runtime(execution_id.rsplit("/", 1)[-1])
-        return True
+        if "/operations/" in execution_id:
+            await self._request(self.client, "POST",
+                                f"/v1/{quote(execution_id, safe='/')}:cancel")
+            return True
+        if execution_id.startswith("projects/"):
+            await self.stop_runtime(execution_id.rsplit("/", 1)[-1])
+            return True
+        return False
 
     async def get_logs(self, execution_id: str):
         return {"message": "Colab Enterprise notebook execution output is stored in its configured output location."}
