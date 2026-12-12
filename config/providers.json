@@ -342,6 +342,31 @@
         "gcs_output_directory",
         "vertex_ai_service_quota_and_compute_quota_discovery"
       ]
+    },
+    {
+      "id": "paperspace",
+      "name": "Paperspace Machines",
+      "class": "gpu_cloud_vm",
+      "adapter_status": "implemented_paperspace_rest_v1_adapter_unverified_live",
+      "auth": "Paperspace API key or access token using Bearer authentication",
+      "free_tier": false,
+      "gpu": true,
+      "tpu": false,
+      "job_timeout": "machine has no intrinsic finite job timeout; OMNIGRID configures provider autoShutdownTimeout in hours",
+      "quota_visibility": "machine availability can be queried per machine type and region; no universal account GPU-hour quota exposed by this adapter",
+      "billing": "machine usageRate plus storageRate; storage can continue while machine is off",
+      "interruptible": false,
+      "persistent_storage": "machine disk, snapshots, datasets and shared drives; machine delete and storage delete are separate",
+      "source": "https://docs.digitalocean.com/reference/paperspace/api-reference/machine/",
+      "implemented_controls": [
+        "machine_create_list_get_update_start_stop_restart_delete",
+        "machine_events",
+        "machine_type_region_availability",
+        "os_and_custom_templates",
+        "accessor_management",
+        "desktop_settings",
+        "auto_shutdown_runtime_limit"
+      ]
     }
   ]
 }
