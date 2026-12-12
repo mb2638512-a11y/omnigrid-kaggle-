@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 
 from sqlalchemy import (
-    Column, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint,
+    CheckConstraint, Column, Float, ForeignKey, Index, Integer, MetaData, String, Table, Text, UniqueConstraint,
     create_engine, select, update, func, or_, and_
 )
 from sqlalchemy.engine import Engine
@@ -64,7 +64,9 @@ provider_connections = Table(
     Column("last_error", Text),
     Column("capabilities_json", Text),
     Column("quota_json", Text),
+    CheckConstraint("status IN ('pending','connected','error')", name="ck_provider_connection_status"),
 )
+Index("idx_provider_connections_provider_created", provider_connections.c.provider_id, provider_connections.c.created_at)
 scheduler_leases = Table(
     "scheduler_leases", metadata,
     Column("lease_name", String(120), primary_key=True),
