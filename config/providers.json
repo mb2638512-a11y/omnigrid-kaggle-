@@ -240,7 +240,7 @@
       "id": "docker",
       "name": "Docker Engine / Compose",
       "class": "self_hosted_container",
-      "adapter_status": "foundation_in_draft_pr_5",
+      "adapter_status": "implemented_docker_engine_adapter_unverified_live",
       "auth": "local daemon or restricted socket proxy",
       "free_tier": true,
       "gpu": "host/runtime dependent",
@@ -250,13 +250,21 @@
       "billing": "host/provider cost",
       "interruptible": false,
       "persistent_storage": "host volumes/backups",
-      "source": "https://docs.docker.com/engine/containers/resource_constraints"
+      "source": "https://docs.docker.com/engine/containers/resource_constraints",
+      "implemented_controls": [
+        "container_create_start_list_inspect_stop_restart_remove",
+        "logs_stats_exec",
+        "named_volumes_create_list_delete",
+        "host_cpu_ram_discovery",
+        "ssh_remote_engine_transport",
+        "non_root_read_only_capabilities_drop_no_new_privileges_pids_limits"
+      ]
     },
     {
       "id": "ssh_vps",
       "name": "User-owned VPS / SSH worker",
       "class": "self_hosted_remote_worker",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_docker_engine_adapter_unverified_live",
       "auth": "SSH key or short-lived workload identity",
       "free_tier": "host-dependent",
       "gpu": "host-dependent",
@@ -266,13 +274,21 @@
       "billing": "user VPS provider",
       "interruptible": "host dependent",
       "persistent_storage": "user managed",
-      "source": "https://docs.docker.com/engine/containers/resource_constraints"
+      "source": "https://docs.docker.com/engine/containers/resource_constraints",
+      "implemented_controls": [
+        "container_create_start_list_inspect_stop_restart_remove",
+        "logs_stats_exec",
+        "named_volumes_create_list_delete",
+        "host_cpu_ram_discovery",
+        "ssh_remote_engine_transport",
+        "non_root_read_only_capabilities_drop_no_new_privileges_pids_limits"
+      ]
     },
     {
       "id": "local_pc",
       "name": "User local PC worker",
       "class": "self_hosted_remote_worker",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_docker_engine_adapter_unverified_live",
       "auth": "paired device identity and rotating credentials",
       "free_tier": true,
       "gpu": "host-dependent",
@@ -282,7 +298,15 @@
       "billing": "hardware/electricity",
       "interruptible": true,
       "persistent_storage": "local disk and sync",
-      "source": "https://docs.docker.com/engine/containers/resource_constraints"
+      "source": "https://docs.docker.com/engine/containers/resource_constraints",
+      "implemented_controls": [
+        "container_create_start_list_inspect_stop_restart_remove",
+        "logs_stats_exec",
+        "named_volumes_create_list_delete",
+        "host_cpu_ram_discovery",
+        "ssh_remote_engine_transport",
+        "non_root_read_only_capabilities_drop_no_new_privileges_pids_limits"
+      ]
     }
   ]
 }
