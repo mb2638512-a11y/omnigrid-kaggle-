@@ -14,7 +14,7 @@
       "id": "kaggle",
       "name": "Kaggle Notebooks",
       "class": "hosted_notebook",
-      "adapter_status": "existing_foundation_unverified_live",
+      "adapter_status": "implemented_official_cli_adapter_unverified_live",
       "auth": "Kaggle API token",
       "free_tier": true,
       "gpu": true,
@@ -24,7 +24,14 @@
       "billing": "free notebook tier; optional account-specific Colab Pro linked GPU hours",
       "interruptible": true,
       "persistent_storage": "20GB autosaved working directory; scratch ephemeral",
-      "source": "https://www.kaggle.com/docs/notebooks"
+      "source": "https://www.kaggle.com/docs/notebooks",
+      "implemented_controls": [
+        "kernel_push_update_no_run",
+        "kernel_status_logs_files_pull_output",
+        "weekly_gpu_tpu_quota_cli",
+        "delete_user_owned_kernel"
+      ],
+      "limits_note": "No CLI stop/cancel operation; stop must be performed in Kaggle UI. Notebook secrets must be configured in Kaggle UI. Weekly GPU/TPU quota is account-wide and demand-based."
     },
     {
       "id": "google_colab",
