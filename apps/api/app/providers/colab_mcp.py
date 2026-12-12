@@ -241,8 +241,30 @@ class ColabMCPProvider:
         }
 
     async def discover_capacity(self):
-        # Return no synthetic capacity. Callers can inspect eligible native runtime specs.
-        return []
+        result = await self.list_runtime_specs()
+        specs = result.get("runtimeSpecs", [])
+        offers = []
+        for item in specs:
+            key = item.get("key", {})
+            if not item.get("eligible", False):
+                continue
+            variant = str(key.get("variant", "VARIANT_CPU"))
+            accelerator = key.get("accelerator")
+            shape = key.get("shape")
+            resource = (
+                ResourceKind.TPU if "TPU" in variant
+                else ResourceKind.GPU if "GPU" in variant
+                else ResourceKind.CPU
+            )
+            offers.append(CapacityOffer(
+                provider=self.name, resource=resource,
+                accelerator=accelerator if accelerator and accelerator != "NONE" else None,
+                cpu_cores=None, memory_gib=None, accelerator_memory_gib=None,
+                region=None, available=True, observed_at=datetime.now(timezone.utc),
+                limitations=(f"shape:{shape}", "quota_and_capacity_are_dynamic"),
+                cost_per_hour_usd=None,
+            ))
+        return offers
 
     async def read_quota(self, resource: ResourceKind):
         return QuotaSnapshot(
