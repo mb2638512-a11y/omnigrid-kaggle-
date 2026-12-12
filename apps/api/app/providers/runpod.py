@@ -156,10 +156,17 @@ class RunPodProvider:
             return {"raw": result["stdout"]}
 
     async def run_serverless(self, endpoint_id: str, payload: dict[str, Any],
-                             wait: str | None = None, timeout: int = 360):
+                             wait: str | None = None, timeout: int = 360,
+                             paid_compute_approved: bool = False,
+                             estimated_total_usd: float | None = None,
+                             max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         if not isinstance(payload, dict):
             raise ValueError("RunPod Serverless payload must be a JSON object.")
-        args = ["serverless", "run", endpoint_id, "--input", json.dumps(payload, separators=(",", ":"))]
+        input_json = json.dumps(payload, separators=(",", ":"))
+        if len(input_json.encode("utf-8")) > 10 * 1024 * 1024:
+            raise ValueError("RunPod Serverless CLI input must not exceed 10MB.")
+        args = ["serverless", "run", endpoint_id, "--input", input_json]
         args.extend(["--no-wait"] if wait is None else ["--wait", wait])
         result = await self._run_cli(args, timeout=timeout, check=False)
         try:
