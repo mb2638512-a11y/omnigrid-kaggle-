@@ -293,3 +293,31 @@ async def test_huggingface_scheduled_job_requires_monthly_budget():
     assert sdk.scheduled_kwargs["timeout"] == 3600
     with pytest.raises(ValueError):
         provider._require_recurring_budget(True, 2.0, 10, 10.0)
+
+
+
+@pytest.mark.asyncio
+async def test_colab_runtime_creation_checks_eligibility_and_uses_stable_request_id():
+    calls = []
+    runtime_spec = {"variant": "VARIANT_GPU", "accelerator": "T4", "shape": "SHAPE_STANDARD"}
+
+    def handler(request):
+        body = request.json()
+        calls.append(body)
+        tool = body["params"]["name"]
+        if tool == "list_runtime_specs":
+            data = {"runtimeSpecs": [{"key": runtime_spec, "eligible": True}]}
+        else:
+            data = {"name": "runtimes/rt-123", "runtimeSpec": runtime_spec}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"],
+                                         "result": {"structuredContent": data}})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = ColabMCPProvider("google-oauth-test", client=client)
+    first = await provider.create_runtime(runtime_spec, request_id="omnigrid-job-1")
+    second = await provider.create_runtime(runtime_spec, request_id="omnigrid-job-1")
+    assert first["name"] == "runtimes/rt-123"
+    create_ids = [call["params"]["arguments"]["requestId"] for call in calls
+                  if call["params"]["name"] == "create_runtime"]
+    assert len(create_ids) == 2 and create_ids[0] == create_ids[1]
+    await client.aclose()
