@@ -52,7 +52,7 @@ async def test_paperspace_machine_lifecycle_and_availability():
     assert body["startOnCreate"] is True
     assert (await provider.get_status(ref.execution_id)).state == "ready"
     assert (await provider.get_machine_availability("A100", "ny2"))["available"] is True
-    assert (await provider.get_logs(ref.execution_id))["items"][0]["id"] == "event-1"
+    assert (await provider.get_events(ref.execution_id))["items"][0]["id"] == "event-1"
     await provider.stop_machine(ref.execution_id)
     await client.aclose()
 
