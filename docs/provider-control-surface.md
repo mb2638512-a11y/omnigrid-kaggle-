@@ -68,6 +68,45 @@ Research snapshot: 2026-12-12. This maps controls that official provider interfa
 - Data Science jobs and notebook sessions are quota-governed by tenancy. GPU quotas may start at zero; default maximum jobs is 1,000 and simultaneous runs depend on core quotas.
 - Sources: https://docs.oracle.com/en-us/iaas/Content/data-science/using/overview.htm
 
+
+### Google Colab Enterprise
+- Runtime templates: create/list/get/update/delete; runtimes: create/list/get/start/stop/upgrade/delete.
+- Notebook execution jobs: create/list/get/delete; long-running operation get/cancel.
+- Compute Engine quota inspection for regional/global GPU, CPU and disk quota.
+- Runtime deletion is destructive; stopped runtime disks and other project resources may still bill.
+
+### Google Vertex AI Custom Jobs
+- CustomJob create/list/get/cancel/delete with native workerPoolSpecs: machine type, accelerator type/count, TPU topology, disk, replicas, container/Python package task, NFS/Lustre mounts.
+- Scheduling: timeout, maxWaitDuration, standard/spot/DWS Flex Start, persistent resource selection.
+- Service account, VPC/network, web access/interactive shell, TensorBoard, GCS output directory and labels.
+- Quota: Service Usage consumerQuotaMetrics plus Compute Engine regional/global quotas; neither is a remaining GPU-hour counter.
+
+### Lambda Cloud
+- Live instance type catalog with per-region capacity, GPU/CPU/RAM/storage specs and cents/hour price.
+- Launch with exactly one SSH key, optional image, cloud-init, shared filesystems/mounts, firewall rulesets, tags and workspace.
+- List/get/restart/terminate; account/identity/workspace/audit events; SSH keys, images, filesystems and firewall management.
+- No stop/suspend or native per-job timeout. Termination destroys local disk; shared filesystem is a separately billed resource.
+- Jupyter access token is redacted from ordinary resource responses and exposed only by a dedicated explicit access operation.
+
+### Paperspace
+- Machine create/list/get/update/start/stop/restart/delete; auto-shutdown timeout; machine events.
+- Machine availability by machine type and region; OS/custom templates; accessors; desktop settings.
+- Usage and storage rates are separate; stopped machine storage may continue billing.
+- Machine events are not console logs; generic machine log streaming is unsupported by this adapter.
+
+### Docker Engine, SSH VPS and Local PC
+- Same Docker adapter supports local Unix socket, Windows named pipe, or remote Docker Engine over SSH.
+- Container create/start/list/inspect/stop/restart/remove, logs, stats, exec; image list/pull; named volume create/list/delete.
+- CPU, memory, PID and GPU device-request limits; non-root user, read-only rootfs, dropped capabilities, no-new-privileges, no privileged mode, host mounts, host networking or published ports.
+- Host capacity uses Docker host totals minus declared running-container reservations; it is not a live load or GPU-hour balance.
+- The adapter returns a finite workload deadline; central scheduler must terminate jobs at deadline. Local PC/VPS is unavailable when disconnected or powered off.
+
+### AWS Batch, Azure ML and OCI Data Science
+- AWS Batch: submit/describe/list/cancel/terminate, queues, compute environments, job definitions, CloudWatch logs, Service Quotas and Cost Explorer.
+- Azure ML: create/update/get/list/cancel/delete jobs; subscription/region usage and VM-family quota.
+- OCI: job templates and JobRuns; shapes; tenancy Limits API; job cancellation and deletion. OCI logs require OCI Logging integration.
+
+
 ## Architecture rule: common core + native extensions
 
 Do not reduce all providers to a lowest-common-denominator API. Every adapter exposes:
