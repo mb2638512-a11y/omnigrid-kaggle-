@@ -94,7 +94,7 @@ def build_default_registry() -> ProviderRegistry:
     registry.register(
         "local_pc",
         lambda credentials, **opts: DockerEngineProvider(
-            docker_host=credentials["docker_host"],
+            docker_host=credentials.get("docker_host"),
             allowed_images=set(credentials.get("allowed_images", [])) or None,
             provider_id="local_pc", **opts
         ),
