@@ -126,14 +126,34 @@ def build_default_registry() -> ProviderRegistry:
             token=credentials["token"], namespace=credentials.get("namespace"), **opts
         ),
     )
-    registry.register(
-        "oci",
-        lambda credentials, **opts: OCIDataScienceProvider(
-            config=credentials.get("config"),
-            compartment_id=credentials["compartment_id"],
-            signer=credentials.get("signer"), **opts
-        ),
-    )
+    def make_oci(credentials, **opts):
+        import oci
+
+        compartment_id = credentials["compartment_id"]
+        region = credentials.get("region")
+        config = dict(credentials.get("config") or {})
+        if region:
+            config.setdefault("region", region)
+        auth_mode = credentials.get("auth_mode", "api_key")
+        if auth_mode == "instance_principal":
+            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+        elif auth_mode == "resource_principal":
+            signer = oci.auth.signers.get_resource_principals_signer()
+        elif auth_mode == "api_key" and credentials.get("private_key_content"):
+            signer = oci.signer.Signer(
+                credentials["tenancy"], credentials["user"], credentials["fingerprint"],
+                None, pass_phrase=credentials.get("pass_phrase"),
+                private_key_content=credentials["private_key_content"],
+            )
+        elif auth_mode == "api_key" and config:
+            signer = None
+        else:
+            raise ValueError("OCI requires API key config/private_key_content or instance/resource principal auth.")
+        return OCIDataScienceProvider(
+            config=config, compartment_id=compartment_id, signer=signer, **opts
+        )
+
+    registry.register("oci", make_oci)
     registry.register(
         "paperspace",
         lambda credentials, **opts: PaperspaceProvider(
