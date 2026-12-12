@@ -152,9 +152,9 @@
       "free_tier": "account-plan-dependent",
       "gpu": true,
       "tpu": false,
-      "job_timeout": "function timeout configured per job; query current account maximum",
-      "quota_visibility": "workspace concurrency and live GPU availability",
-      "billing": "usage based, plan and hardware dependent",
+      "job_timeout": "sandbox timeout is user-configurable; default 300 seconds; finite max_runtime required; idle timeout also configurable",
+      "quota_visibility": "Starter defaults: 250 concurrent sandboxes and 25 creates/second; Team defaults: 10,000 concurrent and 500 creates/second; Enterprise custom; workspace tier and capacity must be read at runtime",
+      "billing": "active-resource per-second billing; charges max(requested, actual CPU/memory), plus GPU; CPU/memory can burst above reservation",
       "interruptible": "provider lifecycle dependent",
       "persistent_storage": "Modal volumes/object storage",
       "source": "https://modal.com/docs/guide/gpu",
@@ -168,7 +168,8 @@
         "exec_commands",
         "sandbox_logs",
         "workspace_billing_rates_reports"
-      ]
+      ],
+      "limits_note": "User-supplied estimate is preflight only; no hard CPU/memory usage cap exposed by this Sandbox adapter, so strict spend ceilings require billing monitoring and scheduler termination."
     },
     {
       "id": "aws_batch",
