@@ -71,19 +71,39 @@ class RunPodProvider:
     async def get_pod(self, pod_id: str, **include):
         return await self._request("GET", f"/pods/{pod_id}", params=include)
 
-    async def start_pod(self, pod_id: str):
+    @staticmethod
+    def _require_spend_approval(approved: bool, estimated_total_usd: float | None,
+                                max_cost_usd: float | None):
+        if approved is not True:
+            raise PermissionError("Explicit paid-compute approval is required.")
+        if estimated_total_usd is None or max_cost_usd is None or max_cost_usd <= 0:
+            raise ValueError("A live cost estimate and positive max_cost_usd ceiling are required.")
+        if float(estimated_total_usd) < 0 or float(estimated_total_usd) > max_cost_usd:
+            raise ValueError("Estimated spend exceeds the approved max_cost_usd ceiling.")
+
+    async def start_pod(self, pod_id: str, *, paid_compute_approved: bool = False,
+                        estimated_total_usd: float | None = None,
+                        max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         return await self._request("POST", f"/pods/{pod_id}/start")
 
     async def stop_pod(self, pod_id: str):
         return await self._request("POST", f"/pods/{pod_id}/stop")
 
-    async def restart_pod(self, pod_id: str):
+    async def restart_pod(self, pod_id: str, *, paid_compute_approved: bool = False,
+                          estimated_total_usd: float | None = None,
+                          max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         return await self._request("POST", f"/pods/{pod_id}/restart")
 
     async def reset_pod(self, pod_id: str):
         return await self._request("POST", f"/pods/{pod_id}/reset")
 
-    async def update_pod(self, pod_id: str, changes: dict[str, Any]):
+    async def update_pod(self, pod_id: str, changes: dict[str, Any], *,
+                         paid_compute_approved: bool = False,
+                         estimated_total_usd: float | None = None,
+                         max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         return await self._request("PATCH", f"/pods/{pod_id}", json=changes)
 
     async def delete_pod(self, pod_id: str, confirmed: bool = False):
@@ -102,12 +122,20 @@ class RunPodProvider:
             "includeTemplate": include_template, "includeWorkers": include_workers
         })
 
-    async def create_endpoint(self, endpoint_input: dict[str, Any]):
+    async def create_endpoint(self, endpoint_input: dict[str, Any], *,
+                              paid_compute_approved: bool = False,
+                              estimated_total_usd: float | None = None,
+                              max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         if not isinstance(endpoint_input, dict) or not endpoint_input:
             raise ValueError("EndpointCreateInput must be a non-empty object.")
         return await self._request("POST", "/endpoints", json=endpoint_input)
 
-    async def update_endpoint(self, endpoint_id: str, changes: dict[str, Any]):
+    async def update_endpoint(self, endpoint_id: str, changes: dict[str, Any], *,
+                              paid_compute_approved: bool = False,
+                              estimated_total_usd: float | None = None,
+                              max_cost_usd: float | None = None):
+        self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         if not isinstance(changes, dict) or not changes:
             raise ValueError("EndpointUpdateInput must be a non-empty object.")
         return await self._request("PATCH", f"/endpoints/{endpoint_id}", json=changes)
