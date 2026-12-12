@@ -42,6 +42,21 @@ Checkpoint restore requires a public HTTPS S3-compatible endpoint reachable from
 
 "24/7" describes the target availability of the control plane, not unlimited free Kaggle compute. Continuous compute needs authorized capacity with its own limits and costs.
 
+
+## Provider connections
+
+Provider credentials are stored in the encrypted server-side vault. Before connecting an account, generate a Fernet key and set `OMNIGRID_CREDENTIAL_ENCRYPTION_KEY` in the API host environment. The key must remain stable and be backed up securely. In production, also set `OMNIGRID_API_ACCESS_TOKEN` and expose the API only over HTTPS.
+
+The API exposes:
+- `GET /api/v1/providers`
+- `POST /api/v1/providers/{provider_id}/connections`
+- `POST /api/v1/providers/{provider_id}/connections/{connection_id}/test`
+- `GET /api/v1/providers/{provider_id}/connections/{connection_id}/quota?resource=gpu`
+- `GET /api/v1/providers/{provider_id}/connections/{connection_id}/capacity`
+- `DELETE /api/v1/providers/{provider_id}/connections/{connection_id}`
+
+Connection tests are read-only; they do not create or rent compute. The vault is currently single-installation/admin-only and the dashboard has no connection forms yet. See [provider connection and credential vault guide](docs/provider-connections.md).
+
 ## Local development
 
 1. Copy .env.example to .env.
