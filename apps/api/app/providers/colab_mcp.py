@@ -122,7 +122,9 @@ class ColabMCPProvider:
     async def upload_file(self, runtime_name: str, path: str, content: bytes,
                           text: bool = False):
         if len(content) > 50 * 1024 * 1024:
-            raise ValueError("Single Colab file transfer is limited to 50MB; use chunked upload.")
+            if text:
+                raise ValueError("Chunked upload currently accepts binary bytes; encode text as UTF-8 bytes.")
+            return await self.upload_file_chunked(runtime_name, path, content)
         runtime = await self.get_runtime(runtime_name)
         info = runtime.get("connectionInfo") or {}
         url, token = info.get("url"), info.get("token")
