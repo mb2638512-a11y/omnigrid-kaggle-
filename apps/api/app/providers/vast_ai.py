@@ -84,7 +84,35 @@ class VastAIProvider:
             raise PermissionError("Destroying a Vast.ai instance requires explicit confirmation.")
         return await self._request("DELETE", f"/api/v0/instances/{instance_id}/")
 
+    async def discover_offers(self, query: dict[str, Any], limit: int = 50):
+        result = await self.search_offers(query, limit=limit)
+        rows = result.get("offers", result.get("bundles", []))
+        offers = []
+        for row in rows:
+            gpu_count = int(row.get("num_gpus") or 0)
+            gpu_name = row.get("gpu_name") or row.get("gpu_name_display")
+            price = row.get("dph_total")
+            region = row.get("geolocation") or row.get("geolocation_display")
+            offers.append(CapacityOffer(
+                provider=self.name,
+                resource=ResourceKind.GPU if gpu_count else ResourceKind.CPU,
+                accelerator=str(gpu_name) if gpu_name else None,
+                cpu_cores=float(row["cpu_cores"]) if row.get("cpu_cores") is not None else None,
+                memory_gib=float(row["cpu_ram"]) if row.get("cpu_ram") is not None else None,
+                accelerator_memory_gib=float(row["gpu_ram"]) if row.get("gpu_ram") is not None else None,
+                region=str(region) if region else None,
+                available=bool(row.get("rentable", False)),
+                observed_at=datetime.now(timezone.utc),
+                limitations=tuple(
+                    f"{key}:{row[key]}" for key in ("reliability", "verified", "interruptible")
+                    if key in row
+                ),
+                cost_per_hour_usd=float(price) if price is not None else None,
+            ))
+        return offers
+
     async def discover_capacity(self):
+        # Offer search requires workload-specific filters; don't query an unbounded marketplace.
         return []
 
     async def read_quota(self, resource: ResourceKind):
