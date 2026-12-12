@@ -50,7 +50,18 @@ class ColabMCPProvider:
         })
         if response.status_code >= 400:
             raise RuntimeError(f"Colab MCP HTTP {response.status_code}: {response.text[:1200]}")
-        body = response.json()
+        content_type = response.headers.get("content-type", "")
+        if "text/event-stream" in content_type:
+            body = None
+            for line in response.text.splitlines():
+                if line.startswith("data:"):
+                    candidate = line[5:].strip()
+                    if candidate:
+                        body = __import__("json").loads(candidate)
+            if body is None:
+                raise RuntimeError("Colab MCP returned an empty event stream.")
+        else:
+            body = response.json()
         if body.get("error"):
             error = body["error"]
             raise RuntimeError(f"Colab MCP {error.get('code')}: {error.get('message')}")
@@ -84,10 +95,16 @@ class ColabMCPProvider:
         return await self.call_tool("create_runtime", args)
 
     async def create_session(self, runtime_name: str, session_name: str | None = None):
-        args = {"parent": runtime_name, "requestId": str(uuid.uuid4())}
+        args = {"parent": runtime_name}
         if session_name:
             args["sessionId"] = session_name
         return await self.call_tool("create_session", args)
+
+    async def get_runtime(self, runtime_name: str):
+        return await self.call_tool("get_runtime", {"name": runtime_name})
+
+    async def list_sessions(self, runtime_name: str):
+        return await self.call_tool("list_sessions", {"parent": runtime_name})
 
     async def execute_code(self, code: str, session: str | None = None,
                            runtime: str | None = None, execution_id: str | None = None):
@@ -116,6 +133,7 @@ class ColabMCPProvider:
             "runtime_specs": True, "list_runtimes": True, "create_runtime": True,
             "get_runtime": True, "delete_runtime": True, "create_session": True,
             "list_sessions": True, "delete_session": True, "execute_code": True,
+            "runtime_file_transfer": "via get_runtime connectionInfo proxy URL and token; chunk files over 50MB",
             "execution_resume": "reuse same executionId after DEADLINE_EXCEEDED/UNAVAILABLE",
             "quota": "runtime creation and accelerator availability are provider controlled",
             "persistent_storage": "runtime files are ephemeral; external storage/checkpoints required",
