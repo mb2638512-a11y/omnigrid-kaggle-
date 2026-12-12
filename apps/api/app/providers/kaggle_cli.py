@@ -81,7 +81,7 @@ class KaggleCLIProvider:
     async def capabilities(self):
         return {
             "cli": "official Kaggle CLI",
-            "notebooks": ["push_run", "push_no_run", "update", "status", "logs", "pull", "output_download", "files"],
+            "notebooks": ["push_run", "push_no_run", "update", "status", "logs", "pull", "output_download", "files", "delete"],
             "quota": "weekly GPU and TPU usage via kaggle quota",
             "accelerators": ["NvidiaTeslaT4", "TpuV5E8", "none"],
             "timeouts": {"cpu_gpu_seconds": self.MAX_GPU_CPU_SECONDS, "tpu_seconds": self.MAX_TPU_SECONDS},
@@ -272,6 +272,15 @@ class KaggleCLIProvider:
     async def get_logs(self, execution_id: str):
         stdout, _ = await self._run(["kernels", "logs", execution_id], timeout=120)
         return stdout
+
+    async def list_kernel_files(self, execution_id: str):
+        stdout, _ = await self._run(
+            ["kernels", "files", execution_id, "--format", "json"], timeout=120
+        )
+        try:
+            return json.loads(stdout)
+        except json.JSONDecodeError:
+            return {"raw": stdout}
 
     async def pull_kernel(self, execution_id: str, destination: str):
         path = Path(destination)
