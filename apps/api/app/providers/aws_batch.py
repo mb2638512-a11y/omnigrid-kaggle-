@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -58,6 +59,15 @@ class AWSBatchProvider:
             self.batch.describe_job_definitions, status=status
         )
 
+    async def get_job_definition(self, job_definition: str):
+        result = await asyncio.to_thread(
+            self.batch.describe_job_definitions, jobDefinitions=[job_definition]
+        )
+        definitions = result.get("jobDefinitions", [])
+        if not definitions:
+            raise LookupError(f"AWS Batch job definition not found: {job_definition}")
+        return definitions[0]
+
     async def list_service_quotas(self):
         return await asyncio.to_thread(
             self.service_quotas.list_service_quotas, ServiceCode="batch"
@@ -107,7 +117,18 @@ class AWSBatchProvider:
         unknown = set(payload) - allowed
         if unknown:
             raise ValueError(f"Unsupported AWS Batch submit options: {sorted(unknown)}")
-        payload.setdefault("jobName", f"omnigrid-{workload.job_id}"[:128])
+        job_name = payload.setdefault(
+            "jobName", "og-" + re.sub(r"[^A-Za-z0-9_-]", "-", workload.job_id)[:120]
+        )
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_name):
+            raise ValueError("AWS Batch jobName must be 1-128 alphanumeric, dash or underscore characters.")
+        retry = payload.get("retryStrategy", {})
+        if retry and not 1 <= int(retry.get("attempts", 1)) <= 10:
+            raise ValueError("AWS Batch retryStrategy.attempts must be between 1 and 10.")
+        definition = await self.get_job_definition(job_definition)
+        if "FARGATE" in definition.get("platformCapabilities", []):
+            if workload.max_runtime_minutes > 14 * 24 * 60:
+                raise ValueError("AWS Fargate Batch jobs must not exceed the 14-day job timeout limit.")
         payload["timeout"] = {"attemptDurationSeconds": workload.max_runtime_minutes * 60}
         response = await asyncio.to_thread(
             self.batch.submit_job, jobQueue=job_queue, jobDefinition=job_definition, **payload
