@@ -51,6 +51,20 @@ outbox_events = Table(
     Column("attempts", Integer, nullable=False, server_default="0"),
     Column("last_error", Text),
 )
+provider_connections = Table(
+    "provider_connections", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("provider_id", String(80), nullable=False),
+    Column("account_label", String(120), nullable=False),
+    Column("credentials_ciphertext", Text, nullable=False),
+    Column("status", String(20), nullable=False, server_default="pending"),
+    Column("created_at", String(40), nullable=False),
+    Column("updated_at", String(40), nullable=False),
+    Column("last_tested_at", String(40)),
+    Column("last_error", Text),
+    Column("capabilities_json", Text),
+    Column("quota_json", Text),
+)
 scheduler_leases = Table(
     "scheduler_leases", metadata,
     Column("lease_name", String(120), primary_key=True),
@@ -665,3 +679,76 @@ def list_execution_attempts(job_id: str):
     for row in rows:
         items.append(serialize_attempt(row))
     return items
+
+
+def serialize_provider_connection(row):
+    if row is None:
+        return None
+    result = dict(row)
+    result.pop("credentials_ciphertext", None)
+    result["capabilities"] = json.loads(result.pop("capabilities_json") or "null")
+    result["quotas"] = json.loads(result.pop("quota_json") or "null")
+    return result
+
+
+def create_provider_connection(connection):
+    values = {
+        "id": connection["id"],
+        "provider_id": connection["provider_id"],
+        "account_label": connection["account_label"],
+        "credentials_ciphertext": connection["credentials_ciphertext"],
+        "status": "pending",
+        "created_at": connection["created_at"],
+        "updated_at": connection["created_at"],
+    }
+    with connect() as conn:
+        conn.execute(provider_connections.insert().values(**values))
+        row = conn.execute(
+            select(provider_connections).where(provider_connections.c.id == connection["id"])
+        ).mappings().one()
+    return serialize_provider_connection(row)
+
+
+def get_provider_connection(connection_id: str):
+    with connect() as conn:
+        row = conn.execute(
+            select(provider_connections).where(provider_connections.c.id == connection_id)
+        ).mappings().first()
+    return dict(row) if row else None
+
+
+def list_provider_connections(provider_id: str | None = None):
+    query = select(provider_connections).order_by(provider_connections.c.created_at.desc())
+    if provider_id:
+        query = query.where(provider_connections.c.provider_id == provider_id)
+    with connect() as conn:
+        rows = conn.execute(query).mappings().all()
+    return [serialize_provider_connection(row) for row in rows]
+
+
+def update_provider_connection_test(connection_id: str, status: str,
+                                    capabilities: dict | None = None,
+                                    quotas: list | None = None,
+                                    error: str | None = None):
+    timestamp = now_iso()
+    with connect() as conn:
+        result = conn.execute(
+            update(provider_connections).where(provider_connections.c.id == connection_id).values(
+                status=status, updated_at=timestamp, last_tested_at=timestamp,
+                last_error=error,
+                capabilities_json=json.dumps(capabilities, separators=(",", ":")) if capabilities is not None else None,
+                quota_json=json.dumps(quotas, separators=(",", ":")) if quotas is not None else None,
+            )
+        )
+        row = conn.execute(
+            select(provider_connections).where(provider_connections.c.id == connection_id)
+        ).mappings().first()
+    return serialize_provider_connection(row) if result.rowcount == 1 else None
+
+
+def delete_provider_connection(connection_id: str):
+    with connect() as conn:
+        result = conn.execute(
+            provider_connections.delete().where(provider_connections.c.id == connection_id)
+        )
+    return result.rowcount == 1
