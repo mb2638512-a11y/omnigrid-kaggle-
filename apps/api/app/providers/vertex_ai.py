@@ -1,6 +1,7 @@
 """Google Vertex AI Custom Jobs REST adapter."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any
@@ -148,7 +149,7 @@ class VertexAIProvider:
             raise ValueError("A finite max_runtime_minutes is required.")
         scheduling = job_spec.setdefault("scheduling", {})
         scheduling["timeout"] = f"{workload.max_runtime_minutes * 60}s"
-        custom_job_id = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in workload.job_id)[:128]
+        custom_job_id = re.sub(r"[^a-z0-9-]", "-", workload.job_id.lower()).strip("-")[:63] or "omnigrid-job"
         result = await self._request(
             self.client, "POST", f"{self.root}/customJobs",
             params={"customJobId": custom_job_id}, json=job_body,
