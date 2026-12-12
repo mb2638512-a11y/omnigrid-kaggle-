@@ -94,7 +94,7 @@ async def _close(adapter: Any):
 def _safe_error(error: Exception) -> str:
     message = str(error)[:1000]
     message = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+", r"\1[REDACTED]", message)
-    message = re.sub(r"(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^,;\s]+", r"\\1[REDACTED]", message)
+    message = re.sub(r"(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^,;\s]+", r"\1[REDACTED]", message)
     return message[:500]
 
 
