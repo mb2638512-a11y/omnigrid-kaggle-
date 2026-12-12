@@ -413,7 +413,8 @@ async def test_modal_sandbox_submit_uses_native_resources_and_budget_gate():
     args, kwargs = FakeModalSandbox.last_create
     assert args == ("python", "-c", "print('hello')")
     assert kwargs["timeout"] == 1800
-    assert kwargs["memory"] == 8192
+    assert kwargs["memory"] == (8192, 8192)
+    assert kwargs["cpu"] == (1, 1)
     assert kwargs["runtime"] == "vm"
     assert kwargs["volumes"]["/data"].name == "omnigrid-models"
     assert kwargs["secrets"][0].name == "hf-access"
