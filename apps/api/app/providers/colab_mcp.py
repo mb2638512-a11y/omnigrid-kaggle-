@@ -1,0 +1,170 @@
+"""Google Colab MCP adapter.
+
+Uses the official Colab MCP endpoint and user-authorized Google OAuth access token.
+Runtime creation is quota-limited; the adapter intentionally reuses runtimes and
+does not treat a timed-out MCP execution as a failed remote execution.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+
+from .base import (
+    CapacityOffer, ExecutionRef, ExecutionStatus, QuotaConfidence,
+    QuotaSnapshot, ResourceKind, WorkloadRequest,
+)
+
+
+class ColabMCPProvider:
+    name = "google_colab"
+
+    def __init__(self, access_token: str, client: httpx.AsyncClient | None = None,
+                 endpoint: str = "https://colaboratory.googleapis.com/mcp"):
+        if not access_token:
+            raise ValueError("A user-authorized Google OAuth access token is required.")
+        self.access_token = access_token
+        self.endpoint = endpoint
+        self.client = client or httpx.AsyncClient(
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            timeout=httpx.Timeout(630.0, connect=15.0),
+        )
+        self._owns_client = client is None
+
+    async def close(self):
+        if self._owns_client:
+            await self.client.aclose()
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None):
+        response = await self.client.post(self.endpoint, json={
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments or {}},
+        })
+        if response.status_code >= 400:
+            raise RuntimeError(f"Colab MCP HTTP {response.status_code}: {response.text[:1200]}")
+        body = response.json()
+        if body.get("error"):
+            error = body["error"]
+            raise RuntimeError(f"Colab MCP {error.get('code')}: {error.get('message')}")
+        result = body.get("result") or {}
+        if result.get("isError"):
+            raise RuntimeError(str(result.get("content", "Colab MCP tool failed"))[:1200])
+        if "structuredContent" in result:
+            return result["structuredContent"]
+        content = result.get("content", [])
+        parsed = []
+        for item in content:
+            if item.get("type") == "text":
+                parsed.append(item.get("text", ""))
+        return {"content": parsed}
+
+    async def list_runtime_specs(self):
+        return await self.call_tool("list_runtime_specs", {})
+
+    async def list_runtimes(self):
+        return await self.call_tool("list_runtimes", {})
+
+    async def create_runtime(self, runtime_spec: dict[str, Any], runtime_id: str | None = None):
+        if not isinstance(runtime_spec, dict) or not runtime_spec:
+            raise ValueError("An eligible runtimeSpec from list_runtime_specs is required.")
+        args = {
+            "runtime": {"runtimeSpec": runtime_spec},
+            "requestId": str(uuid.uuid4()),
+        }
+        if runtime_id:
+            args["runtimeId"] = runtime_id
+        return await self.call_tool("create_runtime", args)
+
+    async def create_session(self, runtime_name: str, session_name: str | None = None):
+        args = {"parent": runtime_name, "requestId": str(uuid.uuid4())}
+        if session_name:
+            args["sessionId"] = session_name
+        return await self.call_tool("create_session", args)
+
+    async def execute_code(self, code: str, session: str | None = None,
+                           runtime: str | None = None, execution_id: str | None = None):
+        if bool(session) == bool(runtime):
+            raise ValueError("Set exactly one of session or runtime.")
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("code must be non-empty.")
+        args = {"code": code, "executionId": execution_id or str(uuid.uuid4())}
+        if session:
+            args["session"] = session
+        else:
+            args["runtime"] = runtime
+        return await self.call_tool("execute_code", args)
+
+    async def delete_session(self, session_name: str):
+        return await self.call_tool("delete_session", {"name": session_name})
+
+    async def delete_runtime(self, runtime_name: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a Colab runtime deletes its files and sessions; explicit confirmation required.")
+        return await self.call_tool("delete_runtime", {"name": runtime_name})
+
+    async def capabilities(self):
+        return {
+            "api": "official_google_colab_mcp",
+            "runtime_specs": True, "list_runtimes": True, "create_runtime": True,
+            "get_runtime": True, "delete_runtime": True, "create_session": True,
+            "list_sessions": True, "delete_session": True, "execute_code": True,
+            "execution_resume": "reuse same executionId after DEADLINE_EXCEEDED/UNAVAILABLE",
+            "quota": "runtime creation and accelerator availability are provider controlled",
+            "persistent_storage": "runtime files are ephemeral; external storage/checkpoints required",
+        }
+
+    async def discover_capacity(self):
+        # Return no synthetic capacity. Callers can inspect eligible native runtime specs.
+        return []
+
+    async def read_quota(self, resource: ResourceKind):
+        return QuotaSnapshot(
+            provider=self.name, account_ref="connected-google-account",
+            resource=resource, limit_hours=None, consumed_hours=None,
+            available_hours=None, window_resets_at=None,
+            observed_at=datetime.now(timezone.utc), confidence=QuotaConfidence.UNKNOWN,
+            source="Colab MCP does not provide a universal remaining compute-unit/GPU-hour quota snapshot.",
+        )
+
+    async def submit(self, workload: WorkloadRequest):
+        payload = dict(workload.payload or {})
+        runtime_spec = payload.pop("runtime_spec", None)
+        if payload:
+            raise ValueError(f"Unknown Colab runtime options: {sorted(payload)}")
+        runtime = await self.create_runtime(runtime_spec)
+        name = runtime.get("name") or runtime.get("runtime", {}).get("name")
+        if not name:
+            raise RuntimeError("Colab create_runtime response did not include runtime.name.")
+        return ExecutionRef(
+            provider=self.name, execution_id=str(name),
+            submitted_at=datetime.now(timezone.utc),
+            metadata={"runtime": runtime},
+        )
+
+    async def get_status(self, execution_id: str):
+        result = await self.list_runtimes()
+        rows = result.get("runtimes", result if isinstance(result, list) else [])
+        item = next((row for row in rows if row.get("name") == execution_id), None)
+        if item is None:
+            return ExecutionStatus(execution_id=execution_id, state="unknown",
+                                   message="Runtime not found in current Colab account listing.")
+        return ExecutionStatus(execution_id=execution_id,
+                               state=str(item.get("state") or item.get("status") or "unknown").lower())
+
+    async def get_logs(self, execution_id: str):
+        raise NotImplementedError("Colab MCP returns execution stdout/stderr directly; it does not expose a generic runtime log stream.")
+
+    async def cancel(self, execution_id: str):
+        # Runtime deletion destroys its files and sessions; never map generic cancel to delete.
+        return False
+
+    async def collect_outputs(self, execution_id: str):
+        return []
