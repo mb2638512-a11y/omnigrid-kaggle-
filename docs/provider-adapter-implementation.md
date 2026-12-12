@@ -20,6 +20,13 @@ Snapshot: 2026-12-12.
 | Modal | `providers/modal.py` | Official Python SDK Sandbox create/list/get/poll/wait/terminate/exec, GPU/CPU/memory/cloud/region/runtime, named Volumes, registry Secrets, filesystem snapshots, tunnels/connect tokens, logs, workspace billing rates/reports | Uses Sandboxes, not Modal Functions autoscaling. A separate Functions adapter is needed for function pools, autoscaling and per-function concurrency. No universal remaining GPU-hour quota. Requires Modal API token pair and a live cost quote for provisioning. |
 | Vast.ai | `providers/vast_ai.py` | Official REST API offer search and normalization, instance list/create/update/destroy, plus official Python SDK start/stop | Requires live offer quote and user-approved spend. No verified generic stop/cancel or logs mapping. No universal GPU-hour quota. |
 
+### Lambda Cloud GPU Instances
+- `GET /instance-types` returns each instance type's vCPU, RAM, local storage, GPU count/type, price in cents/hour, and regions with capacity available. The scheduler checks this immediately before launch and calculates compute-only cost from the live hourly price.
+- Launch requires exactly one existing SSH key, a region and instance type. The adapter validates SSH keys, image availability, filesystem region/mount paths, firewall rulesets, hostname, tags and the 1MB cloud-init user-data limit before launch.
+- Instance states include booting, active, unhealthy, terminated, terminating and preempted. Supported controls are launch, list, get, restart and terminate. There is no stop/suspend API; terminate destroys local instance disk. Workload deadlines therefore require scheduler-driven termination.
+- Shared filesystems are separate persistent resources. The adapter supports list/create/delete; storage cost is separate from instance compute and must be included in user estimates. Jupyter tokens are redacted from normal responses and only returned by an explicit access request.
+- API quota-exceeded and rate-limited errors are surfaced; the API does not expose a universal GPU-hour balance. Official docs: https://docs.lambda.com/api/cloud
+
 ### Paperspace Machines
 - Machine types are template-scoped: list OS/custom templates, inspect `availableMachineTypes`, then call `/machine-availability?machineType=...&region=...` before create.
 - Create requires machineType, templateId, region, diskSize and name. OMNIGRID forces `startOnCreate`, enables auto-shutdown and maps the workload deadline to `autoShutdownTimeout` in hours.
