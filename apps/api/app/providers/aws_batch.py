@@ -131,11 +131,20 @@ class AWSBatchProvider:
             raise LookupError(f"AWS Batch job not found: {execution_id}")
         return jobs[0]
 
+    @staticmethod
+    def _aws_timestamp(value):
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value / 1000.0, tz=timezone.utc)
+        return value
+
     async def get_status(self, execution_id: str):
         job = await self.get_job(execution_id)
         return ExecutionStatus(
             execution_id=execution_id, state=str(job.get("status", "UNKNOWN")).lower(),
-            started_at=job.get("startedAt"), finished_at=job.get("stoppedAt"),
+            started_at=self._aws_timestamp(job.get("startedAt")),
+            finished_at=self._aws_timestamp(job.get("stoppedAt")),
             message=job.get("statusReason"),
         )
 
