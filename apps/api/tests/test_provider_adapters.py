@@ -37,6 +37,25 @@ class FakeHFSDK:
     def rerun_job(self, **kwargs):
         return SimpleNamespace(id="hf-job-456", url="https://huggingface.co/jobs/test/456")
 
+    def create_scheduled_job(self, **kwargs):
+        self.scheduled_kwargs = kwargs
+        return SimpleNamespace(id="hf-scheduled-1", url="https://huggingface.co/jobs/scheduled/1")
+
+    def inspect_scheduled_job(self, **kwargs):
+        return {"id": kwargs["scheduled_job_id"], "suspend": False}
+
+    def suspend_scheduled_job(self, **kwargs):
+        return True
+
+    def resume_scheduled_job(self, **kwargs):
+        return True
+
+    def delete_scheduled_job(self, **kwargs):
+        return True
+
+    def trigger_scheduled_job(self, **kwargs):
+        return SimpleNamespace(id="hf-job-triggered")
+
 
 @pytest.mark.asyncio
 async def test_huggingface_paid_job_requires_explicit_approval():
@@ -251,3 +270,26 @@ async def test_runpod_billing_filters_are_allowlisted():
     result = await provider.get_pod_billing(bucketSize="day", grouping="gpuTypeId")
     assert result == {"records": []}
     await client.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_huggingface_scheduled_job_requires_monthly_budget():
+    sdk = FakeHFSDK()
+    provider = HuggingFaceJobsProvider("hf-test-token", sdk=sdk)
+    request = WorkloadRequest(
+        job_id="scheduled-1", resource=ResourceKind.GPU, max_runtime_minutes=60,
+        max_cost_usd=10.0,
+        payload={
+            "paid_compute_approved": True, "schedule": "@hourly",
+            "max_runs_per_month": 10, "estimated_run_cost_usd": 0.50,
+            "image": "python:3.12", "command": ["python", "train.py"],
+            "flavor": "a10g-small", "suspend": True,
+        },
+    )
+    result = await provider.create_scheduled_job(request)
+    assert result["scheduled_job_id"] == "hf-scheduled-1"
+    assert result["monthly_budget_usd"] == 10.0
+    assert sdk.scheduled_kwargs["timeout"] == 3600
+    with pytest.raises(ValueError):
+        provider._require_recurring_budget(True, 2.0, 10, 10.0)
