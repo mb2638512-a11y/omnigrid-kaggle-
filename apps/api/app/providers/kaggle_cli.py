@@ -83,7 +83,7 @@ class KaggleCLIProvider:
             "cli": "official Kaggle CLI",
             "notebooks": ["push_run", "push_no_run", "update", "status", "logs", "pull", "output_download", "files", "delete"],
             "quota": "weekly GPU and TPU usage via kaggle quota",
-            "accelerators": ["NvidiaTeslaT4", "TpuV5E8", "none"],
+            "accelerators": ["none", "NvidiaTeslaT4", "TpuV5E8"],
             "timeouts": {"cpu_gpu_seconds": self.MAX_GPU_CPU_SECONDS, "tpu_seconds": self.MAX_TPU_SECONDS},
             "cancel": "not supported by official CLI; stop must be done in Kaggle UI",
             "storage": "notebook working storage is ephemeral; download outputs or checkpoint to external datasets",
@@ -209,8 +209,16 @@ class KaggleCLIProvider:
                 else "TpuV5E8" if workload.resource == ResourceKind.TPU
                 else None
             )
+        if accelerator == "none":
+            accelerator = None
         if accelerator not in {None, "NvidiaTeslaT4", "TpuV5E8"}:
             raise ValueError("Kaggle accelerator must be none, NvidiaTeslaT4 or TpuV5E8.")
+        if workload.resource == ResourceKind.TPU and accelerator != "TpuV5E8":
+            raise ValueError("TPU workloads require the TpuV5E8 accelerator.")
+        if workload.resource == ResourceKind.GPU and accelerator != "NvidiaTeslaT4":
+            raise ValueError("GPU workloads require NvidiaTeslaT4.")
+        if workload.resource == ResourceKind.CPU and accelerator is not None:
+            raise ValueError("CPU workloads cannot request a Kaggle accelerator.")
         if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
             raise ValueError("A finite max_runtime_minutes is required.")
         timeout = workload.max_runtime_minutes * 60
@@ -224,18 +232,26 @@ class KaggleCLIProvider:
         unknown = set(payload) - allowed
         if unknown:
             raise ValueError(f"Unsupported Kaggle kernel options: {sorted(unknown)}")
+        kernel_type = payload.pop("kernel_type", "notebook")
+        if kernel_type != "notebook":
+            raise ValueError("This adapter currently uploads nbformat 4 notebooks only.")
+        is_private = payload.pop("is_private", True)
+        enable_internet = payload.pop("enable_internet", False)
+        if not isinstance(is_private, bool) or not isinstance(enable_internet, bool):
+            raise ValueError("is_private and enable_internet must be boolean values.")
+        list_fields = {}
+        for field in ("dataset_sources", "competition_sources", "kernel_sources", "model_sources", "keywords"):
+            value = payload.pop(field, [])
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                raise ValueError(f"{field} must be a list of strings.")
+            list_fields[field] = value
         metadata = {
             "id": f"{self.username}/{slug}", "title": str(title)[:100],
             "code_file": "main.ipynb", "language": "python",
-            "kernel_type": payload.pop("kernel_type", "notebook"),
-            "is_private": bool(payload.pop("is_private", True)),
+            "kernel_type": kernel_type, "is_private": is_private,
             "enable_gpu": accelerator == "NvidiaTeslaT4",
-            "enable_internet": bool(payload.pop("enable_internet", False)),
-            "dataset_sources": payload.pop("dataset_sources", []),
-            "competition_sources": payload.pop("competition_sources", []),
-            "kernel_sources": payload.pop("kernel_sources", []),
-            "model_sources": payload.pop("model_sources", []),
-            "keywords": payload.pop("keywords", []),
+            "enable_internet": enable_internet,
+            **list_fields,
         }
         if "docker_image" in payload:
             metadata["docker_image"] = payload.pop("docker_image")
