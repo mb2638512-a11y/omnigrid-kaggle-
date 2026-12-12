@@ -58,7 +58,9 @@ class HuggingFaceJobsProvider:
             "jobs": True, "hardware_discovery": True, "status": True,
             "logs": True, "metrics": True, "cancel": True, "rerun": True,
             "volumes": True, "expose_ports": True, "ssh": True,
-            "scheduled_jobs": True, "quota_balance": "not exposed by this adapter",
+            "scheduled_jobs": ["create", "inspect", "suspend", "resume", "delete", "trigger"],
+            "job_management": ["list", "inspect", "logs", "metrics", "cancel", "rerun", "update_exposed_ports", "update_labels"],
+            "quota_balance": "not exposed by this adapter",
             "billing": "pay_as_you_go_positive_credit_balance_required",
             "native_options": [
                 "flavor", "timeout", "scheduling_timeout", "attempts", "env",
@@ -196,6 +198,105 @@ class HuggingFaceJobsProvider:
             self._client().rerun_job, job_id=execution_id, token=self.token
         )
         return {"execution_id": str(job.id), "url": getattr(job, "url", None)}
+
+    async def list_jobs(self, status: str | list[str] | None = None):
+        rows = await asyncio.to_thread(
+            lambda: list(self._client().list_jobs(status=status, namespace=self.namespace, token=self.token))
+        )
+        return rows
+
+    async def update_exposed_ports(self, execution_id: str,
+                                   expose: list[int] | None = None,
+                                   expose_public: list[int] | None = None):
+        return await asyncio.to_thread(
+            self._client().update_job_expose,
+            job_id=execution_id, expose=expose, expose_public=expose_public,
+            namespace=self.namespace, token=self.token,
+        )
+
+    async def update_labels(self, execution_id: str, labels: dict[str, str]):
+        return await asyncio.to_thread(
+            self._client().update_job_labels,
+            job_id=execution_id, labels=labels,
+            namespace=self.namespace, token=self.token,
+        )
+
+    async def create_scheduled_job(self, workload: WorkloadRequest):
+        payload = dict(workload.payload or {})
+        approved = payload.pop("paid_compute_approved", False)
+        if approved is not True:
+            raise PermissionError("Explicit paid-compute approval is required for scheduled jobs.")
+        schedule = payload.pop("schedule", None)
+        max_runs = payload.pop("max_runs_per_month", None)
+        run_cost = payload.pop("estimated_run_cost_usd", None)
+        if not isinstance(schedule, str) or not schedule.strip():
+            raise ValueError("A provider-native schedule or CRON expression is required.")
+        if not isinstance(max_runs, int) or max_runs < 1:
+            raise ValueError("max_runs_per_month is required to bound recurring spend.")
+        if run_cost is None or workload.max_cost_usd is None or workload.max_cost_usd <= 0:
+            raise ValueError("Per-run estimate and monthly max_cost_usd ceiling are required.")
+        if float(run_cost) < 0 or float(run_cost) * max_runs > workload.max_cost_usd:
+            raise ValueError("Recurring schedule estimate exceeds the monthly spend ceiling.")
+        image = payload.pop("image", "python:3.12")
+        command = payload.pop("command", None)
+        if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
+            raise ValueError("payload.command must be a non-empty list of strings.")
+        allowed = {
+            "suspend", "concurrency", "flavor", "timeout", "scheduling_timeout",
+            "attempts", "env", "secrets", "volumes", "namespace", "labels",
+            "expose", "expose_public", "resource_group_id",
+        }
+        unknown = set(payload) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported Hugging Face scheduled-job options: {sorted(unknown)}")
+        if self.namespace and "namespace" not in payload:
+            payload["namespace"] = self.namespace
+        job = await asyncio.to_thread(
+            self._client().create_scheduled_job,
+            image=image, command=command, schedule=schedule,
+            token=self.token, **payload,
+        )
+        return {"scheduled_job_id": str(job.id), "url": getattr(job, "url", None),
+                "schedule": schedule, "max_runs_per_month": max_runs,
+                "monthly_budget_usd": workload.max_cost_usd}
+
+    async def inspect_scheduled_job(self, scheduled_job_id: str):
+        return await asyncio.to_thread(
+            self._client().inspect_scheduled_job,
+            scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
+        )
+
+    async def suspend_scheduled_job(self, scheduled_job_id: str):
+        return await asyncio.to_thread(
+            self._client().suspend_scheduled_job,
+            scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
+        )
+
+    async def resume_scheduled_job(self, scheduled_job_id: str,
+                                   paid_compute_approved: bool = False):
+        if paid_compute_approved is not True:
+            raise PermissionError("Resuming recurring paid compute requires explicit approval.")
+        return await asyncio.to_thread(
+            self._client().resume_scheduled_job,
+            scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
+        )
+
+    async def delete_scheduled_job(self, scheduled_job_id: str, confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Deleting a scheduled job requires explicit confirmation.")
+        return await asyncio.to_thread(
+            self._client().delete_scheduled_job,
+            scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
+        )
+
+    async def trigger_scheduled_job(self, scheduled_job_id: str,
+                                    paid_compute_approved: bool = False):
+        if paid_compute_approved is not True:
+            raise PermissionError("Triggering a scheduled job requires explicit paid-compute approval.")
+        return await asyncio.to_thread(
+            self._client().trigger_scheduled_job,
+            scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
+        )
 
     async def collect_outputs(self, execution_id: str):
         # Jobs outputs are normally retrieved from explicitly mounted HF Buckets.
