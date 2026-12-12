@@ -260,13 +260,50 @@ class LambdaCloudProvider:
             raise ValueError("Lambda tags must be key/value objects.")
         if any(tag["key"].startswith("lambda-ai-") for tag in tags):
             raise ValueError("Lambda tag keys beginning lambda-ai- are reserved.")
-        if payload.get("firewall_rulesets") is not None and not isinstance(payload["firewall_rulesets"], list):
-            raise ValueError("firewall_rulesets must be a list.")
+        if payload.get("firewall_rulesets") is not None and (
+            not isinstance(payload["firewall_rulesets"], list) or
+            not all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in payload["firewall_rulesets"])
+        ):
+            raise ValueError("firewall_rulesets must be a list of {id} objects.")
         if payload.get("image") is not None and not (
             isinstance(payload["image"], dict) and
             (isinstance(payload["image"].get("id"), str) or isinstance(payload["image"].get("family"), str))
         ):
             raise ValueError("Lambda image must specify an image id or family.")
+        if "user_data" in payload and not isinstance(payload["user_data"], str):
+            raise ValueError("Lambda cloud-init user_data must be plain text.");
+        ssh_keys = await self.list_ssh_keys(workspace_id=payload.get("workspace_id"))
+        available_ssh_names = {item.get("name") for item in ssh_keys.get("data", [])}
+        if ssh_key_names[0] not in available_ssh_names:
+            raise ValueError("The selected Lambda SSH key does not exist in this workspace.")
+        if file_system_names or file_system_mounts:
+            filesystems = await self.list_filesystems(workspace_id=payload.get("workspace_id"))
+            by_name = {item.get("name"): item for item in filesystems.get("data", [])}
+            by_id = {item.get("id"): item for item in filesystems.get("data", [])}
+            for fs_name in file_system_names:
+                fs = by_name.get(fs_name)
+                if not fs or fs.get("region", {}).get("name") != region_name:
+                    raise ValueError(f"Lambda filesystem {fs_name} is missing or in a different region.")
+            for mount in file_system_mounts:
+                fs = by_id.get(mount.get("file_system_id"))
+                if not fs or fs.get("region", {}).get("name") != region_name:
+                    raise ValueError("Lambda filesystem mount must reference an existing filesystem in the same region.")
+        if payload.get("image") is not None:
+            images = await self.list_images(workspace_id=payload.get("workspace_id"))
+            image = payload["image"]
+            found = any(
+                (image.get("id") and item.get("id") == image.get("id") or
+                 image.get("family") and item.get("family") == image.get("family")) and
+                item.get("region", {}).get("name") == region_name
+                for item in images.get("data", [])
+            )
+            if not found:
+                raise ValueError("The selected Lambda image is unavailable in the requested region.")
+        if payload.get("firewall_rulesets"):
+            rulesets = await self.list_firewall_rulesets(workspace_id=payload.get("workspace_id"))
+            available_ids = {item.get("id") for item in rulesets.get("data", [])}
+            if any(item["id"] not in available_ids for item in payload["firewall_rulesets"]):
+                raise ValueError("One or more Lambda firewall rulesets are not available in this workspace.")
         for mount in file_system_mounts:
             if not re.fullmatch(r"^(/home|/lambda/nfs|/data)(/[a-zA-Z0-9-]+)*$", mount.get("mount_point", "")):
                 raise ValueError("Lambda filesystem mount paths must begin /home, /lambda/nfs or /data.")
