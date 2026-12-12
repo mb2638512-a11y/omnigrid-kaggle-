@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import posixpath
 import uuid
+from urllib.parse import quote
 from datetime import datetime, timezone
 from typing import Any
 
@@ -134,13 +135,57 @@ class ColabMCPProvider:
             "content": content.decode("utf-8") if text else base64.b64encode(content).decode("ascii"),
         }
         response = await self.client.put(
-            f"{url.rstrip('/')}/api/contents/{safe_path}",
+            f"{url.rstrip('/')}/api/contents/{quote(safe_path, safe='/')}",
             headers={"X-Colab-Runtime-Proxy-Token": token},
             json=body,
         )
         if response.status_code >= 400:
             raise RuntimeError(f"Colab runtime upload HTTP {response.status_code}: {response.text[:1000]}")
         return response.json()
+
+    async def create_directory(self, runtime_name: str, path: str):
+        runtime = await self.get_runtime(runtime_name)
+        info = runtime.get("connectionInfo") or {}
+        url, token = info.get("url"), info.get("token")
+        if not url or not token:
+            raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
+        safe_path = self._safe_runtime_path(path)
+        response = await self.client.put(
+            f"{url.rstrip('/')}/api/contents/{quote(safe_path, safe='/')}",
+            headers={"X-Colab-Runtime-Proxy-Token": token},
+            json={"type": "directory"},
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"Colab directory create HTTP {response.status_code}: {response.text[:1000]}")
+        return response.json()
+
+    async def upload_file_chunked(self, runtime_name: str, path: str, content: bytes):
+        runtime = await self.get_runtime(runtime_name)
+        info = runtime.get("connectionInfo") or {}
+        url, token = info.get("url"), info.get("token")
+        if not url or not token:
+            raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
+        safe_path = self._safe_runtime_path(path)
+        chunk_size = 36 * 1024 * 1024
+        chunks = [content[i:i + chunk_size] for i in range(0, len(content), chunk_size)]
+        if not chunks:
+            chunks = [b""]
+        result = None
+        for index, chunk in enumerate(chunks, start=1):
+            chunk_number = -1 if index == len(chunks) else index
+            response = await self.client.put(
+                f"{url.rstrip('/')}/api/contents/{quote(safe_path, safe='/')}",
+                headers={"X-Colab-Runtime-Proxy-Token": token},
+                json={
+                    "type": "file", "format": "base64",
+                    "content": base64.b64encode(chunk).decode("ascii"),
+                    "chunk": chunk_number,
+                },
+            )
+            if response.status_code >= 400:
+                raise RuntimeError(f"Colab chunk upload HTTP {response.status_code}: {response.text[:1000]}")
+            result = response.json()
+        return result
 
     async def download_file(self, runtime_name: str, path: str,
                             byte_range: str | None = None):
@@ -154,7 +199,7 @@ class ColabMCPProvider:
         if byte_range:
             headers["Range"] = byte_range
         response = await self.client.get(
-            f"{url.rstrip('/')}/files/{safe_path}", headers=headers
+            f"{url.rstrip('/')}/files/{quote(safe_path, safe='/')}", headers
         )
         if response.status_code >= 400:
             raise RuntimeError(f"Colab runtime download HTTP {response.status_code}: {response.text[:1000]}")
