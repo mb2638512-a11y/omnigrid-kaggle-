@@ -6,7 +6,7 @@ from app.providers.registry import build_default_registry, ProviderNotImplemente
 
 def test_default_registry_only_advertises_executable_adapters():
     registry = build_default_registry()
-    assert {"aws_batch", "azure_ml", "google_colab", "huggingface_jobs", "runpod", "vast_ai", "modal"} <= set(registry.available())
+    assert {"aws_batch", "azure_ml", "google_colab", "huggingface_jobs", "runpod", "vast_ai", "modal", "oci"} <= set(registry.available())
     with pytest.raises(ProviderNotImplementedError):
         registry.create("azure_ml", {"token": "not-used"})
 
