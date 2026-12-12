@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import posixpath
+import re
 import uuid
 from urllib.parse import quote
 from datetime import datetime, timezone
@@ -20,6 +21,14 @@ from .base import (
     CapacityOffer, ExecutionRef, ExecutionStatus, QuotaConfidence,
     QuotaSnapshot, ResourceKind, WorkloadRequest,
 )
+
+
+class ColabMCPError(RuntimeError):
+    def __init__(self, code: Any, message: str):
+        self.code = str(code)
+        self.message = message
+        self.retryable = self.code in {"RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED"}
+        super().__init__(f"Colab MCP {self.code}: {message}")
 
 
 class ColabMCPProvider:
@@ -70,7 +79,7 @@ class ColabMCPProvider:
             body = response.json()
         if body.get("error"):
             error = body["error"]
-            raise RuntimeError(f"Colab MCP {error.get('code')}: {error.get('message')}")
+            raise ColabMCPError(error.get("code"), error.get("message", "MCP tool error"))
         result = body.get("result") or {}
         if result.get("isError"):
             raise RuntimeError(str(result.get("content", "Colab MCP tool failed"))[:1200])
@@ -119,10 +128,10 @@ class ColabMCPProvider:
             self._owned_runtimes.add(name)
         return result
 
-    async def create_session(self, runtime_name: str, session_name: str | None = None):
-        args = {"parent": runtime_name}
-        if session_name:
-            args["sessionId"] = session_name
+    async def create_session(self, runtime_name: str, session_name: str):
+        if not isinstance(session_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", session_name):
+            raise ValueError("A stable sessionId (1-63 lowercase letters, digits or hyphens) is required for safe retries.")
+        args = {"parent": runtime_name, "sessionId": session_name}
         result = await self.call_tool("create_session", args)
         name = result.get("name")
         if name:
@@ -250,10 +259,19 @@ class ColabMCPProvider:
             raise ValueError("Set exactly one of session or runtime.")
         if not isinstance(code, str) or not code.strip():
             raise ValueError("code must be non-empty.")
-        args = {"code": code, "executionId": execution_id or str(uuid.uuid4())}
+        args = {"code": code}
         if session:
+            if not execution_id:
+                raise ValueError("A new UUID execution_id is required for session calls so timeouts can be reattached safely.")
+            try:
+                uuid.UUID(execution_id)
+            except ValueError as exc:
+                raise ValueError("execution_id must be a UUID.") from exc
             args["session"] = session
+            args["executionId"] = execution_id
         else:
+            if execution_id:
+                raise ValueError("Colab runtime-target executions cannot be reattached; use a session target for resumable calls.")
             args["runtime"] = runtime
         return await self.call_tool("execute_code", args)
 
@@ -280,8 +298,8 @@ class ColabMCPProvider:
             "runtime_specs": True, "list_runtimes": True, "create_runtime": True,
             "get_runtime": True, "delete_runtime": True, "create_session": True,
             "list_sessions": True, "delete_session": True, "execute_code": True,
-            "runtime_file_transfer": "upload/download via get_runtime connectionInfo; single upload max 50MB; chunking API remains to be added",
-            "execution_resume": "reuse same executionId after DEADLINE_EXCEEDED/UNAVAILABLE",
+            "runtime_file_transfer": "upload/download via get_runtime connectionInfo; single upload max 50MB; sequential chunked uploads supported",
+            "execution_resume": "session calls require a UUID executionId; reuse the identical session and executionId after DEADLINE_EXCEEDED/UNAVAILABLE",
             "quota": "runtime creation and accelerator availability are provider controlled",
             "persistent_storage": "runtime files are ephemeral; external storage/checkpoints required",
         }
