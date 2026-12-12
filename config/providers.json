@@ -212,7 +212,7 @@
       "id": "oci",
       "name": "Oracle Cloud Infrastructure",
       "class": "cloud_vm",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_oci_sdk_data_science_adapter_unverified_live",
       "auth": "OCI API signing key/workload identity",
       "free_tier": "eligible shapes only",
       "gpu": true,
@@ -222,7 +222,13 @@
       "billing": "Always Free/trial/Pay As You Go/Universal Credits",
       "interruptible": "shape/capacity dependent",
       "persistent_storage": "block/object storage",
-      "source": "https://docs.oracle.com/en-us/iaas/Content/General/service-limits/default.htm"
+      "source": "https://docs.oracle.com/en-us/iaas/Content/General/service-limits/default.htm",
+      "implemented_controls": [
+        "job_template_create_get_list_delete",
+        "job_run_create_get_list_cancel_delete",
+        "job_shape_discovery",
+        "job_log_configuration_metadata"
+      ]
     },
     {
       "id": "docker",
