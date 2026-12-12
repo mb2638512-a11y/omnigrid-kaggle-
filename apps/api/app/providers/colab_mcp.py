@@ -6,6 +6,8 @@ does not treat a timed-out MCP execution as a failed remote execution.
 """
 from __future__ import annotations
 
+import base64
+import posixpath
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -103,8 +105,60 @@ class ColabMCPProvider:
     async def get_runtime(self, runtime_name: str):
         return await self.call_tool("get_runtime", {"name": runtime_name})
 
+    async def get_subscription(self):
+        return await self.call_tool("get_subscription", {})
+
     async def list_sessions(self, runtime_name: str):
         return await self.call_tool("list_sessions", {"parent": runtime_name})
+
+    @staticmethod
+    def _safe_runtime_path(path: str) -> str:
+        normalized = posixpath.normpath(path).lstrip("/")
+        if not normalized or normalized == "." or normalized.startswith("../") or normalized == "..":
+            raise ValueError("Runtime file path must stay inside the runtime filesystem.")
+        return normalized
+
+    async def upload_file(self, runtime_name: str, path: str, content: bytes,
+                          text: bool = False):
+        if len(content) > 50 * 1024 * 1024:
+            raise ValueError("Single Colab file transfer is limited to 50MB; use chunked upload.")
+        runtime = await self.get_runtime(runtime_name)
+        info = runtime.get("connectionInfo") or {}
+        url, token = info.get("url"), info.get("token")
+        if not url or not token:
+            raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
+        safe_path = self._safe_runtime_path(path)
+        body = {
+            "type": "file",
+            "format": "text" if text else "base64",
+            "content": content.decode("utf-8") if text else base64.b64encode(content).decode("ascii"),
+        }
+        response = await self.client.put(
+            f"{url.rstrip('/')}/api/contents/{safe_path}",
+            headers={"X-Colab-Runtime-Proxy-Token": token},
+            json=body,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"Colab runtime upload HTTP {response.status_code}: {response.text[:1000]}")
+        return response.json()
+
+    async def download_file(self, runtime_name: str, path: str,
+                            byte_range: str | None = None):
+        runtime = await self.get_runtime(runtime_name)
+        info = runtime.get("connectionInfo") or {}
+        url, token = info.get("url"), info.get("token")
+        if not url or not token:
+            raise RuntimeError("Colab runtime connectionInfo is missing or expired.")
+        safe_path = self._safe_runtime_path(path)
+        headers = {"X-Colab-Runtime-Proxy-Token": token}
+        if byte_range:
+            headers["Range"] = byte_range
+        response = await self.client.get(
+            f"{url.rstrip('/')}/files/{safe_path}", headers=headers
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"Colab runtime download HTTP {response.status_code}: {response.text[:1000]}")
+        return response.content
 
     async def execute_code(self, code: str, session: str | None = None,
                            runtime: str | None = None, execution_id: str | None = None):
@@ -133,7 +187,7 @@ class ColabMCPProvider:
             "runtime_specs": True, "list_runtimes": True, "create_runtime": True,
             "get_runtime": True, "delete_runtime": True, "create_session": True,
             "list_sessions": True, "delete_session": True, "execute_code": True,
-            "runtime_file_transfer": "via get_runtime connectionInfo proxy URL and token; chunk files over 50MB",
+            "runtime_file_transfer": "upload/download via get_runtime connectionInfo; single upload max 50MB; chunking API remains to be added",
             "execution_resume": "reuse same executionId after DEADLINE_EXCEEDED/UNAVAILABLE",
             "quota": "runtime creation and accelerator availability are provider controlled",
             "persistent_storage": "runtime files are ephemeral; external storage/checkpoints required",
