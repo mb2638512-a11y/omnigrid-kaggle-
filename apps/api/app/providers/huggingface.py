@@ -6,6 +6,7 @@ Paid job creation requires explicit approval and a finite budget.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -17,6 +18,24 @@ from .base import (
 
 class HuggingFaceJobsProvider:
     name = "huggingface_jobs"
+
+    @staticmethod
+    def _seconds(value: int | str) -> int:
+        if isinstance(value, bool):
+            raise ValueError("timeout must be a positive number of seconds or duration string.")
+        if isinstance(value, int):
+            seconds = value
+        elif isinstance(value, str):
+            match = re.fullmatch(r"([1-9][0-9]*)(s|m|h|d)", value.strip().lower())
+            if not match:
+                raise ValueError("timeout string must use s, m, h, or d units.")
+            amount = int(match.group(1))
+            seconds = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+        else:
+            raise ValueError("timeout must be integer seconds or a duration string.")
+        if seconds <= 0:
+            raise ValueError("timeout must be positive.")
+        return seconds
 
     def __init__(self, token: str, namespace: str | None = None, sdk: Any = None):
         if not token:
@@ -104,7 +123,11 @@ class HuggingFaceJobsProvider:
         runtime_seconds = workload.max_runtime_minutes * 60 if workload.max_runtime_minutes else None
         if runtime_seconds is None:
             raise ValueError("A finite max_runtime_minutes is required.")
-        payload["timeout"] = min(int(payload.get("timeout", runtime_seconds)), runtime_seconds)
+        payload["timeout"] = min(self._seconds(payload.get("timeout", runtime_seconds)), runtime_seconds)
+        if "scheduling_timeout" in payload:
+            payload["scheduling_timeout"] = self._seconds(payload["scheduling_timeout"])
+            if not 5 <= payload["scheduling_timeout"] <= 86400:
+                raise ValueError("scheduling_timeout must be between 5 seconds and 1 day.")
         if self.namespace and "namespace" not in payload:
             payload["namespace"] = self.namespace
         sdk = self._client()
