@@ -20,7 +20,7 @@ class FakeHFSDK:
         return SimpleNamespace(id="hf-job-123", url="https://huggingface.co/jobs/test/123")
 
     def list_jobs_hardware(self, **kwargs):
-        return [{"name": "a10g-small", "cpu": 4, "memory": 15, "accelerator": "A10G", "availability": "available"}]
+        return [{"name": "a10g-small", "cpu": "4 vCPU", "ram": "15 GB", "accelerator": {"model": "A10G"}, "availability": "available", "unit_cost_usd": 0.0167, "unit_label": "minute"}]
 
     def inspect_job(self, **kwargs):
         return SimpleNamespace(status=SimpleNamespace(stage="RUNNING", message="ok"))
@@ -67,6 +67,10 @@ async def test_huggingface_job_native_controls_and_lifecycle():
     assert sdk.last_run["timeout"] == 3600
     assert sdk.last_run["namespace"] == "my-org"
     assert sdk.last_run["ssh"] is True
+    offers = await provider.discover_capacity()
+    assert offers[0].cpu_cores == 4
+    assert offers[0].memory_gib == 15
+    assert offers[0].cost_per_hour_usd == pytest.approx(1.002)
     assert (await provider.get_status(ref.execution_id)).state == "running"
     assert "line one" in await provider.get_logs(ref.execution_id)
     assert await provider.cancel(ref.execution_id) is True
