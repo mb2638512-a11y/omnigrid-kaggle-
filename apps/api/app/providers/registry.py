@@ -38,6 +38,7 @@ class ProviderRegistry:
 def build_default_registry() -> ProviderRegistry:
     from .aws_batch import AWSBatchProvider
     from .azure_ml import AzureMLProvider
+    from .colab_enterprise import ColabEnterpriseProvider
     from .colab_mcp import ColabMCPProvider
     from .huggingface import HuggingFaceJobsProvider
     from .modal import ModalSandboxProvider
@@ -63,6 +64,13 @@ def build_default_registry() -> ProviderRegistry:
             access_key_id=credentials.get("access_key_id"),
             secret_access_key=credentials.get("secret_access_key"),
             session_token=credentials.get("session_token"), **opts
+        ),
+    )
+    registry.register(
+        "colab_enterprise",
+        lambda credentials, **opts: ColabEnterpriseProvider(
+            access_token=credentials["access_token"],
+            project_id=credentials["project_id"], region=credentials["region"], **opts
         ),
     )
     registry.register(
