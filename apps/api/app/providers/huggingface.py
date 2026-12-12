@@ -231,6 +231,8 @@ class HuggingFaceJobsProvider:
         run_cost = payload.pop("estimated_run_cost_usd", None)
         if not isinstance(schedule, str) or not schedule.strip():
             raise ValueError("A provider-native schedule or CRON expression is required.")
+        if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
+            raise ValueError("A finite max_runtime_minutes per scheduled run is required.")
         if not isinstance(max_runs, int) or max_runs < 1:
             raise ValueError("max_runs_per_month is required to bound recurring spend.")
         if run_cost is None or workload.max_cost_usd is None or workload.max_cost_usd <= 0:
@@ -249,6 +251,14 @@ class HuggingFaceJobsProvider:
         unknown = set(payload) - allowed
         if unknown:
             raise ValueError(f"Unsupported Hugging Face scheduled-job options: {sorted(unknown)}")
+        payload["timeout"] = min(
+            self._seconds(payload.get("timeout", workload.max_runtime_minutes * 60)),
+            workload.max_runtime_minutes * 60,
+        )
+        if "scheduling_timeout" in payload:
+            payload["scheduling_timeout"] = self._seconds(payload["scheduling_timeout"])
+            if not 5 <= payload["scheduling_timeout"] <= 86400:
+                raise ValueError("scheduling_timeout must be between 5 seconds and 1 day.")
         if self.namespace and "namespace" not in payload:
             payload["namespace"] = self.namespace
         job = await asyncio.to_thread(
@@ -272,10 +282,25 @@ class HuggingFaceJobsProvider:
             scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
         )
 
+    @staticmethod
+    def _require_recurring_budget(approved: bool, estimated_run_cost_usd: float | None,
+                                 remaining_runs: int | None, max_cost_usd: float | None):
+        if approved is not True:
+            raise PermissionError("Recurring paid compute requires explicit approval.")
+        if estimated_run_cost_usd is None or remaining_runs is None or remaining_runs < 1:
+            raise ValueError("A per-run estimate and remaining run count are required.")
+        if max_cost_usd is None or max_cost_usd <= 0:
+            raise ValueError("A positive remaining max_cost_usd ceiling is required.")
+        if float(estimated_run_cost_usd) < 0 or float(estimated_run_cost_usd) * remaining_runs > max_cost_usd:
+            raise ValueError("Remaining scheduled-job estimate exceeds the approved budget.")
+
     async def resume_scheduled_job(self, scheduled_job_id: str,
-                                   paid_compute_approved: bool = False):
-        if paid_compute_approved is not True:
-            raise PermissionError("Resuming recurring paid compute requires explicit approval.")
+                                   paid_compute_approved: bool = False,
+                                   estimated_run_cost_usd: float | None = None,
+                                   remaining_runs: int | None = None,
+                                   max_cost_usd: float | None = None):
+        self._require_recurring_budget(paid_compute_approved, estimated_run_cost_usd,
+                                       remaining_runs, max_cost_usd)
         return await asyncio.to_thread(
             self._client().resume_scheduled_job,
             scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
@@ -290,9 +315,12 @@ class HuggingFaceJobsProvider:
         )
 
     async def trigger_scheduled_job(self, scheduled_job_id: str,
-                                    paid_compute_approved: bool = False):
-        if paid_compute_approved is not True:
-            raise PermissionError("Triggering a scheduled job requires explicit paid-compute approval.")
+                                    paid_compute_approved: bool = False,
+                                    estimated_run_cost_usd: float | None = None,
+                                    remaining_runs: int | None = None,
+                                    max_cost_usd: float | None = None):
+        self._require_recurring_budget(paid_compute_approved, estimated_run_cost_usd,
+                                       remaining_runs, max_cost_usd)
         return await asyncio.to_thread(
             self._client().trigger_scheduled_job,
             scheduled_job_id=scheduled_job_id, namespace=self.namespace, token=self.token,
