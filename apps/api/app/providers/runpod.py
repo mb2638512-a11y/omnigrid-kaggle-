@@ -110,7 +110,7 @@ class RunPodProvider:
 
     async def validate_cli_version(self):
         result = await self._run_cli(["version"], timeout=20)
-        match = re.search(r"v?(\\d+)\\.(\\d+)\\.(\\d+)", result["stdout"] + result["stderr"])
+        match = re.search(r"v?(\d+)\.(\d+)\.(\d+)", result["stdout"] + result["stderr"])
         if not match:
             raise RuntimeError("Could not determine runpodctl version.")
         version = tuple(int(part) for part in match.groups())
