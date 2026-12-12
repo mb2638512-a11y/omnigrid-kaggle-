@@ -209,7 +209,10 @@ async def test_vast_start_stop_use_official_sdk_controls():
         lambda request: httpx.Response(200, json={})
     ), base_url="https://cloud.vast.ai")
     provider = VastAIProvider("vast-test", client=client, sdk=sdk)
-    await provider.start_instance("123")
+    with pytest.raises(PermissionError):
+        await provider.start_instance("123")
+    await provider.start_instance("123", paid_compute_approved=True,
+                                  estimated_total_usd=0.5, max_cost_usd=1.0)
     await provider.stop_instance("123")
     assert sdk.calls == [("start", 123), ("stop", 123)]
     await client.aclose()
