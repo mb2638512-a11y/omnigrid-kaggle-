@@ -213,3 +213,41 @@ async def test_vast_discover_offers_normalizes_price_and_vram():
     assert offers[0].accelerator_memory_gib == pytest.approx(24)
     assert offers[0].cost_per_hour_usd == pytest.approx(0.42)
     await client.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_runpod_network_volume_creation_and_delete_safety():
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.content))
+        return httpx.Response(200, json={"id": "vol-1"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://rest.runpod.io/v1")
+    provider = RunPodProvider("rp-test", client=client)
+    with pytest.raises(PermissionError):
+        await provider.create_network_volume({"name": "checkpoints", "size": 100, "dataCenterId": "EU-RO-1"})
+    await provider.create_network_volume(
+        {"name": "checkpoints", "size": 100, "dataCenterId": "EU-RO-1"},
+        paid_compute_approved=True, estimated_total_usd=1.0, max_cost_usd=2.0,
+    )
+    with pytest.raises(PermissionError):
+        await provider.delete_network_volume("vol-1")
+    await provider.delete_network_volume("vol-1", confirmed=True)
+    assert calls[0][0:2] == ("POST", "/networkvolumes")
+    assert calls[1][0:2] == ("DELETE", "/networkvolumes/vol-1")
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_runpod_billing_filters_are_allowlisted():
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"records": []})
+    ), base_url="https://rest.runpod.io/v1")
+    provider = RunPodProvider("rp-test", client=client)
+    with pytest.raises(ValueError):
+        await provider.get_pod_billing(secret="not-allowed")
+    result = await provider.get_pod_billing(bucketSize="day", grouping="gpuTypeId")
+    assert result == {"records": []}
+    await client.aclose()
