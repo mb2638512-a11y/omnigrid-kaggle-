@@ -92,7 +92,9 @@ The current API still uses a temporary single bearer-token gate and has no multi
 - This adapter follows the currently published REST OpenAPI at https://rest.runpod.io/v1.
 - Vendor's REST API v2 is public beta; keep it a separate adapter/version until the official OpenAPI and account tests are pinned.
 - Pod stop is reversible and does not equal delete; storage charges may continue. Delete requires explicit confirmation.
-- Pod start/restart/update, Serverless endpoint create/update, and network volume create/update require a live cost estimate, explicit approval and a budget ceiling. Pod stop does not delete attached storage. Network-volume delete permanently removes stored data.
+- Pod start/restart/update, Serverless endpoint create/update, network volume create/update, and Serverless job invocation require a live cost estimate, explicit approval and a budget ceiling. Pod stop does not delete attached storage. Network-volume delete permanently removes stored data.
+- Optional runpodctl 2.10.0+ adds JSON-line Pod logs (container/system/both), Serverless worker logs, endpoint health, job invocation (`--wait` or `--no-wait`) and job status. Serverless invocation input is limited to 10MB by the CLI adapter.
+- REST v1 remains the documented resource lifecycle in this adapter; RunPod REST v2 is public beta and must be migrated only after its OpenAPI operations and account behavior are contract-tested.
 - Official docs: https://github.com/runpod/docs/blob/main/api-reference/openapi.json
 
 ### Modal
