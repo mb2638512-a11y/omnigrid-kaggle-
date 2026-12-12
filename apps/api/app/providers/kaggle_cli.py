@@ -114,6 +114,11 @@ class KaggleCLIProvider:
         data = details.get("data")
         used, limit, remaining, reset_at = self._extract_quota(data, raw, resource)
         confidence = QuotaConfidence.VERIFIED if used is not None or limit is not None else QuotaConfidence.UNKNOWN
+        if isinstance(reset_at, str):
+            try:
+                reset_at = datetime.fromisoformat(reset_at.replace("Z", "+00:00"))
+            except ValueError:
+                reset_at = None
         return QuotaSnapshot(
             provider=self.name, account_ref=self.username, resource=resource,
             limit_hours=limit, consumed_hours=used, available_hours=remaining,
