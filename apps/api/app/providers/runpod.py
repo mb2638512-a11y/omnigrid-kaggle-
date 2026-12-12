@@ -31,6 +31,7 @@ class RunPodProvider:
         self.api_key = api_key
         self.cli_path = cli_path
         self.cli_runner = cli_runner
+        self._cli_version: tuple[int, int, int] | None = None
         self.base_url = base_url.rstrip("/")
         self.client = client or httpx.AsyncClient(
             base_url=self.base_url,
@@ -115,12 +116,18 @@ class RunPodProvider:
             raise RuntimeError("Could not determine runpodctl version.")
         version = tuple(int(part) for part in match.groups())
         if version < (2, 10, 0):
-            raise RuntimeError("runpodctl 2.10.0 or newer is required for RunPod log streaming.")
+            raise RuntimeError("runpodctl 2.10.0 or newer is required for RunPod logs and Serverless controls.")
+        self._cli_version = version
         return {"version": ".".join(map(str, version))}
+
+    async def _ensure_cli(self):
+        if self._cli_version is None:
+            await self.validate_cli_version()
 
     async def get_pod_logs(self, pod_id: str, tail: int = 100, source: str = "both",
                            since: str | None = None, follow: bool = False,
                            max_wait: str = "5s", timeout: int = 60):
+        await self._ensure_cli()
         if not 0 <= tail <= 5000:
             raise ValueError("RunPod log tail must be between 0 and 5000.")
         if source not in {"container", "system", "both"}:
@@ -137,6 +144,7 @@ class RunPodProvider:
     async def get_serverless_logs(self, endpoint_id: str, worker_id: str | None = None,
                                   tail: int = 100, since: str | None = None,
                                   follow: bool = False, timeout: int = 60):
+        await self._ensure_cli()
         if not 0 <= tail <= 5000:
             raise ValueError("RunPod log tail must be between 0 and 5000.")
         args = ["serverless", "logs", endpoint_id]
@@ -149,6 +157,7 @@ class RunPodProvider:
         return self._json_lines(result["stdout"])
 
     async def get_serverless_health(self, endpoint_id: str):
+        await self._ensure_cli()
         result = await self._run_cli(["serverless", "health", endpoint_id], timeout=60)
         try:
             return json.loads(result["stdout"])
@@ -160,6 +169,7 @@ class RunPodProvider:
                              paid_compute_approved: bool = False,
                              estimated_total_usd: float | None = None,
                              max_cost_usd: float | None = None):
+        await self._ensure_cli()
         self._require_spend_approval(paid_compute_approved, estimated_total_usd, max_cost_usd)
         if not isinstance(payload, dict):
             raise ValueError("RunPod Serverless payload must be a JSON object.")
@@ -178,6 +188,7 @@ class RunPodProvider:
 
     async def get_serverless_job_status(self, endpoint_id: str, job_id: str,
                                         wait: str | None = None, timeout: int = 360):
+        await self._ensure_cli()
         args = ["serverless", "status", endpoint_id, job_id]
         if wait:
             args.extend(["--wait", wait])
