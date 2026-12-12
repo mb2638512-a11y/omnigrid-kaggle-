@@ -896,3 +896,41 @@ async def test_docker_engine_rejects_root_and_unapproved_runtime():
         await provider.submit(WorkloadRequest(**base, payload={
             "image": "python:3.12-slim", "command": ["python", "-c", "pass"], "runtime": "privileged",
         }))
+
+
+
+@pytest.mark.asyncio
+async def test_runpod_cli_logs_and_serverless_controls():
+    calls = []
+
+    async def cli_runner(args, env, timeout):
+        calls.append((args, env, timeout))
+        if args == ["version"]:
+            return SimpleNamespace(returncode=0, stdout="runpodctl version v2.10.0", stderr="")
+        if args[:2] == ["pod", "logs"]:
+            return SimpleNamespace(returncode=0, stdout='{"source":"container","message":"hello"}\n', stderr="")
+        if args[:2] == ["serverless", "health"]:
+            return SimpleNamespace(returncode=0, stdout='{"workers":1,"healthy":true}', stderr="")
+        if args[:2] == ["serverless", "run"]:
+            return SimpleNamespace(returncode=0, stdout='{"id":"job-1"}', stderr="")
+        return SimpleNamespace(returncode=0, stdout='{"status":"COMPLETED"}', stderr="")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={})
+    ), base_url="https://rest.runpod.io/v1")
+    provider = RunPodProvider("runpod-key", client=client, cli_runner=cli_runner)
+    assert (await provider.validate_cli_version())["version"] == "2.10.0"
+    logs = await provider.get_pod_logs("pod-1", tail=50, source="container")
+    assert logs[0]["message"] == "hello"
+    health = await provider.get_serverless_health("endpoint-1")
+    assert health["healthy"] is True
+    with pytest.raises(PermissionError):
+        await provider.run_serverless("endpoint-1", {"input": "x"})
+    result = await provider.run_serverless(
+        "endpoint-1", {"input": "x"}, paid_compute_approved=True,
+        estimated_total_usd=0.1, max_cost_usd=1.0,
+    )
+    assert result["result"]["id"] == "job-1"
+    assert calls[-1][0][:3] == ["serverless", "run", "endpoint-1"]
+    assert calls[-1][1]["RUNPOD_API_KEY"] == "runpod-key"
+    await client.aclose()
