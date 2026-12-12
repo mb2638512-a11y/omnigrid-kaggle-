@@ -168,7 +168,7 @@
       "id": "aws_batch",
       "name": "AWS Batch + EC2/Fargate",
       "class": "managed_batch",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_boto3_batch_adapter_unverified_live",
       "auth": "AWS IAM role/STS",
       "free_tier": false,
       "gpu": true,
@@ -178,7 +178,14 @@
       "billing": "AWS compute/storage/network",
       "interruptible": "Spot where configured",
       "persistent_storage": "EBS/EFS/S3",
-      "source": "https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html"
+      "source": "https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html",
+      "implemented_controls": [
+        "job_submit_list_describe_cancel_terminate",
+        "job_queues_compute_environments_job_definitions",
+        "service_quotas_discovery",
+        "cloudwatch_logs",
+        "cost_explorer_reports"
+      ]
     },
     {
       "id": "azure_ml",
