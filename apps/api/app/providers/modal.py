@@ -68,8 +68,8 @@ class ModalSandboxProvider:
             "storage": ["named_volume_list_create_delete", "named_volume_mounts", "filesystem_snapshots", "mount_unmount_images", "volume_reload"],
             "filesystem": ["list", "read_text", "write_text", "remove"],
             "resource_limits": ["cpu_request_and_hard_limit", "memory_request_and_hard_limit"],
-            "network": ["block_network", "encrypted_ports", "http2_ports", "unencrypted_ports", "outbound_policy", "connect_tokens"],
-            "observability": ["sandbox_logs", "stdout", "stderr", "return_code", "app_stats", "workspace_billing_rates", "billing_reports"],
+            "network": ["block_network", "encrypted_ports", "http2_ports", "unencrypted_ports", "outbound_allowlists", "connect_tokens"],
+            "observability": ["sandbox_entrypoint_logs", "stdout", "stderr", "return_code", "workspace_billing_rates", "billing_reports"],
             "quota": "live capacity is scheduler-controlled; no universal remaining GPU-hour quota",
         }
 
