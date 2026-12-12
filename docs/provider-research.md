@@ -41,4 +41,4 @@ Quota metrics carry value, unit, scope, observed_at, source, confidence and rese
 - Distinguish platform queue acceptance from provider execution. A queued job is not running until provider confirms it.
 
 ## Implementation status
-This research matrix and registry are metadata foundations. Kaggle has a foundation adapter in the base branch; Docker runtime foundation is in separate draft PR #5. Remaining providers need individual adapters, credentials, contract tests and live account verification. Listing a provider does not mean it is connected or tested.
+The registry now has 16 provider IDs and executable adapter modules for Kaggle, Google Colab, Colab Enterprise, Hugging Face Jobs, RunPod, Vast.ai, Modal, AWS Batch, Azure ML, OCI Data Science, Vertex AI Custom Jobs, Lambda Cloud, Paperspace, Docker Engine, SSH VPS and local PC workers. Several adapters are optional SDK/CLI integrations. All remain unverified against live user accounts until credentials are connected and provider-specific contract tests run. Listing or implementing an adapter does not mean the provider is connected, provisioned, or guaranteed to have capacity.
