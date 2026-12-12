@@ -2,13 +2,11 @@
 
 Snapshot: 2026-12-12.
 
-| Kaggle | `providers/kaggle_cli.py` | Official CLI notebook push/update/no-run, status, logs, files, pull, output download, delete, weekly GPU/TPU quota | Requires API token and username. No supported CLI stop/cancel; notebook secrets must be added in Kaggle UI. Quota is weekly/account-wide and demand-based; no public real-time accelerator availability API. |
-
 ## Implemented adapter modules in this branch
 
 | Provider | Module | Implemented control surface | Not yet connected / limitations |
 |---|---|---|---|
-| Kaggle | `providers/kaggle.py` (base branch) | Official CLI kernel list/status/logs, push/update, quota parsing where available, checkpoint flow | Account credentials currently configured at service level; verified CLI does not expose a general stop/cancel action. |
+| Kaggle | `providers/kaggle_cli.py` | Official CLI notebook push/update/no-run, status, logs, files, pull, output download, delete, weekly GPU/TPU quota | Requires API token and username. No supported CLI stop/cancel; notebook secrets must be added in Kaggle UI. Quota is weekly/account-wide and demand-based; no public real-time accelerator availability API. |
 | Colab Enterprise | `providers/colab_enterprise.py` | Vertex AI REST runtime template create/list/get/delete; runtime create/list/get/start/stop/upgrade/delete; notebook execution job create/list/get/delete; Compute Engine regional and global GPU quota usage | Requires Google Cloud OAuth token, project, region, billing and IAM. Uses GCP paid resources; quotas are project/region scoped. Runtime deletion is destructive; stop retains disk-related costs. |
 | Google Colab | `providers/colab_mcp.py` | Official MCP runtime specs, list/create/get/delete runtime, subscription tier, list/create/delete sessions, execute code with resumable execution IDs, runtime file upload/download, directory creation and chunked uploads | Needs user OAuth token and API authorization. No generic job logs or universal quota snapshot. Runtime delete destroys files/sessions. |
 | Hugging Face Jobs | `providers/huggingface.py` | Official SDK job submit, hardware availability and per-minute rates, list/inspect, logs, metrics, cancel, rerun, exposed-port and label updates; scheduled job create/inspect/suspend/resume/delete/trigger; native options include timeout, scheduling timeout, attempts, env/secrets, volumes, SSH, exposed ports, network groups | Requires user token and positive account credit balance. Cost estimate/remaining credit is not queried; paid jobs require caller-supplied live quote and explicit approval. Artifact download requires explicit HF Bucket volume configuration. |
