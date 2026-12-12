@@ -191,7 +191,7 @@
       "id": "azure_ml",
       "name": "Azure Machine Learning",
       "class": "managed_ml_compute",
-      "adapter_status": "planned",
+      "adapter_status": "implemented_arm_rest_adapter_unverified_live",
       "auth": "Microsoft Entra ID/managed identity",
       "free_tier": false,
       "gpu": true,
@@ -201,7 +201,12 @@
       "billing": "Azure subscription",
       "interruptible": "low-priority/spot where supported",
       "persistent_storage": "workspace storage/data stores",
-      "source": "https://learn.microsoft.com/en-us/azure/machine-learning/how-to-manage-quotas"
+      "source": "https://learn.microsoft.com/en-us/azure/machine-learning/how-to-manage-quotas",
+      "implemented_controls": [
+        "job_create_or_update_get_list_cancel_delete",
+        "subscription_region_quota_usage",
+        "job_outputs_and_service_endpoints"
+      ]
     },
     {
       "id": "oci",
