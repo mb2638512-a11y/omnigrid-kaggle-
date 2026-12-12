@@ -42,6 +42,7 @@ def build_default_registry() -> ProviderRegistry:
     from .colab_mcp import ColabMCPProvider
     from .docker_engine import DockerEngineProvider
     from .huggingface import HuggingFaceJobsProvider
+    from .kaggle_cli import KaggleCLIProvider
     from .modal import ModalSandboxProvider
     from .oci import OCIDataScienceProvider
     from .runpod import RunPodProvider
@@ -73,6 +74,12 @@ def build_default_registry() -> ProviderRegistry:
             docker_host=credentials.get("docker_host"),
             allowed_images=set(credentials.get("allowed_images", [])) or None,
             provider_id="docker", **opts
+        ),
+    )
+    registry.register(
+        "kaggle",
+        lambda credentials, **opts: KaggleCLIProvider(
+            api_token=credentials["api_token"], username=credentials["username"], **opts
         ),
     )
     registry.register(
