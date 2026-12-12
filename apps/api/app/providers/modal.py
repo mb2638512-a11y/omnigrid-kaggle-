@@ -65,7 +65,9 @@ class ModalSandboxProvider:
             "sandbox": ["create", "list", "get", "poll", "wait", "terminate", "exec", "detach"],
             "resources": ["gpu", "cpu", "memory", "cloud", "region"],
             "runtime": ["gvisor", "vm"],
-            "storage": ["named_volume_list_create_delete", "named_volume_mounts", "filesystem_snapshots"],
+            "storage": ["named_volume_list_create_delete", "named_volume_mounts", "filesystem_snapshots", "mount_unmount_images", "volume_reload"],
+            "filesystem": ["list", "read_text", "write_text", "remove"],
+            "resource_limits": ["cpu_request_and_hard_limit", "memory_request_and_hard_limit"],
             "network": ["block_network", "encrypted_ports", "http2_ports", "unencrypted_ports", "outbound_policy", "connect_tokens"],
             "observability": ["sandbox_logs", "stdout", "stderr", "return_code", "app_stats", "workspace_billing_rates", "billing_reports"],
             "quota": "live capacity is scheduler-controlled; no universal remaining GPU-hour quota",
@@ -124,10 +126,13 @@ class ModalSandboxProvider:
         if workload.max_runtime_minutes is None or workload.max_runtime_minutes <= 0:
             raise ValueError("A finite max_runtime_minutes is required.")
         allowed = {
-            "image", "registry_secret_name", "gpu", "cpu", "memory_mib", "timeout", "idle_timeout",
+            "image", "registry_secret_name", "gpu", "cpu", "cpu_limit",
+            "memory_mib", "memory_limit_mib", "timeout", "idle_timeout",
             "region", "cloud", "workdir", "env", "volume_mounts",
             "secret_names", "encrypted_ports", "h2_ports", "unencrypted_ports",
-            "runtime", "block_network", "name",
+            "runtime", "block_network", "outbound_cidr_allowlist",
+            "outbound_domain_allowlist", "inbound_cidr_allowlist",
+            "include_oidc_identity_token", "pty", "name",
         }
         unknown = set(payload) - allowed
         if unknown:
@@ -174,7 +179,14 @@ class ModalSandboxProvider:
         env = payload.get("env", {})
         if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
             raise ValueError("Modal env must be a string key/value object.")
-        memory = payload.pop("memory_mib", None)
+        cpu_request = float(payload.pop("cpu", 1))
+        cpu_limit = float(payload.pop("cpu_limit", cpu_request))
+        memory_request = int(payload.pop("memory_mib", 1024))
+        memory_limit = int(payload.pop("memory_limit_mib", memory_request))
+        if cpu_request <= 0 or cpu_limit < cpu_request:
+            raise ValueError("Modal cpu_limit must be greater than or equal to a positive CPU request.")
+        if memory_request <= 0 or memory_limit < memory_request:
+            raise ValueError("Modal memory_limit_mib must be greater than or equal to a positive memory request.")
         sandbox_name = payload.pop("name", None) or ("og-" + re.sub(r"[^A-Za-z0-9._-]", "-", workload.job_id)[:56])
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", sandbox_name):
             raise ValueError("Modal Sandbox name must be 1-64 valid alphanumeric/dash/dot/underscore characters.")
@@ -184,13 +196,16 @@ class ModalSandboxProvider:
             app=app, image=image, name=sandbox_name,
             tags={"omnigrid_job_id": workload.job_id, "omnigrid_provider": self.name},
             secrets=secrets, volumes=volumes, timeout=timeout,
-            memory=memory, client=client, **payload,
+            cpu=(cpu_request, cpu_limit), memory=(memory_request, memory_limit),
+            client=client, **payload,
         )
         return ExecutionRef(
             provider=self.name, execution_id=str(sandbox.object_id),
             submitted_at=datetime.now(timezone.utc),
             metadata={"app_name": self.app_name, "sandbox_name": sandbox_name,
-                      "image": image_name, "timeout_seconds": timeout},
+                      "image": image_name, "timeout_seconds": timeout,
+                      "cpu_request": cpu_request, "cpu_limit": cpu_limit,
+                      "memory_request_mib": memory_request, "memory_limit_mib": memory_limit},
         )
 
     async def get_status(self, execution_id: str):
@@ -221,10 +236,68 @@ class ModalSandboxProvider:
             "returncode": await asyncio.to_thread(process.wait),
         }
 
+    async def wait(self, execution_id: str):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(sandbox.wait, raise_on_termination=False)
+
+    async def detach(self, execution_id: str):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(sandbox.detach)
+
+    async def read_stdout_stderr(self, execution_id: str):
+        sandbox = self._sandbox(execution_id)
+        stdout, stderr = await asyncio.gather(
+            asyncio.to_thread(sandbox.stdout.read),
+            asyncio.to_thread(sandbox.stderr.read),
+        )
+        return {"stdout": stdout, "stderr": stderr}
+
+    async def snapshot_filesystem(self, execution_id: str, ttl_seconds: int = 30 * 86400):
+        sandbox = self._sandbox(execution_id)
+        image = await asyncio.to_thread(sandbox.snapshot_filesystem, ttl=ttl_seconds)
+        return {"image_id": image.object_id, "ttl_seconds": ttl_seconds}
+
     async def snapshot_directory(self, execution_id: str, path: str, ttl_seconds: int = 30 * 86400):
         sandbox = self._sandbox(execution_id)
         image = await asyncio.to_thread(sandbox.snapshot_directory, path, ttl=ttl_seconds)
         return {"image_id": image.object_id, "ttl_seconds": ttl_seconds}
+
+    async def mount_image(self, execution_id: str, path: str, image_id: str):
+        sandbox = self._sandbox(execution_id)
+        image = self._modal().Image.from_id(image_id, client=self._get_client())
+        await asyncio.to_thread(sandbox.mount_image, path, image)
+        return True
+
+    async def unmount_image(self, execution_id: str, path: str):
+        sandbox = self._sandbox(execution_id)
+        await asyncio.to_thread(sandbox.unmount_image, path)
+        return True
+
+    async def reload_volumes(self, execution_id: str):
+        sandbox = self._sandbox(execution_id)
+        await asyncio.to_thread(sandbox.reload_volumes)
+        return True
+
+    async def list_files(self, execution_id: str, path: str):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(sandbox.filesystem.list_files, path)
+
+    async def read_text(self, execution_id: str, path: str):
+        sandbox = self._sandbox(execution_id)
+        return await asyncio.to_thread(sandbox.filesystem.read_text, path)
+
+    async def write_text(self, execution_id: str, path: str, content: str):
+        sandbox = self._sandbox(execution_id)
+        await asyncio.to_thread(sandbox.filesystem.write_text, content, path)
+        return True
+
+    async def remove_path(self, execution_id: str, path: str, recursive: bool = False,
+                          confirmed: bool = False):
+        if not confirmed:
+            raise PermissionError("Removing sandbox files requires explicit confirmation.")
+        sandbox = self._sandbox(execution_id)
+        await asyncio.to_thread(sandbox.filesystem.remove, path, recursive=recursive)
+        return True
 
     async def list_volumes(self):
         sdk, client = self._modal(), self._get_client()
