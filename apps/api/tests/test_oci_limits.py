@@ -1,27 +1,32 @@
+import pytest
+
+from app.providers.oci import OCIDataScienceProvider
 
 
+class FakeResponse:
+    def __init__(self, data):
+        self.data = data
 
-class FakeOCILimits:
+
+class FakeLimits:
     def list_services(self, compartment_id, **kwargs):
-        return FakeOCIResponse([{"name": "datascience"}])
+        return FakeResponse([{"name": "datascience"}])
 
     def list_limit_definitions(self, compartment_id, service_name, **kwargs):
-        return FakeOCIResponse([{"name": "job-count", "description": "Concurrent jobs"}])
+        return FakeResponse([{"name": "job-count", "description": "Concurrent jobs"}])
 
     def list_limit_values(self, compartment_id, service_name, **kwargs):
-        return FakeOCIResponse([{"name": "job-count", "value": 1000, "scope_type": "REGION"}])
+        return FakeResponse([{"name": "job-count", "value": 1000, "scope_type": "REGION"}])
 
     def get_resource_availability(self, service_name, limit_name, compartment_id, **kwargs):
-        return FakeOCIResponse({"available": 5, "used": 2, "limit": 7})
+        return FakeResponse({"available": 5, "used": 2, "limit": 7})
 
 
 @pytest.mark.asyncio
 async def test_oci_limits_discovery_returns_real_tenancy_values():
-    from app.providers.oci import OCIDataScienceProvider
-
     provider = OCIDataScienceProvider(
         compartment_id="ocid1.compartment.oc1..c1",
-        client=FakeOCIClient(), limits_client=FakeOCILimits(),
+        client=object(), limits_client=FakeLimits(),
     )
     services = await provider.list_limit_services()
     definitions = await provider.list_limit_definitions("datascience")
