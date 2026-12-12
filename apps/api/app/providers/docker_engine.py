@@ -48,6 +48,7 @@ class DockerEngineProvider:
     async def close(self):
         if self._client is not None:
             await asyncio.to_thread(self._client.close)
+            self._client = None
 
     async def capabilities(self):
         return {
@@ -211,7 +212,7 @@ class DockerEngineProvider:
             device_requests = [DeviceRequest(count=gpu_count, capabilities=[["gpu"]])]
         client = self._get_client()
         image_exists = await asyncio.to_thread(
-            lambda: any(image in tag for item in client.images.list() for tag in item.tags)
+            lambda: any(image == tag for item in client.images.list() for tag in item.tags)
         )
         if not image_exists:
             await asyncio.to_thread(client.images.pull, image)
