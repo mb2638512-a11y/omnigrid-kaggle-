@@ -53,13 +53,13 @@ The credentials JSON object is limited to 16 KiB. A successful connection test d
 | modal | token_id, token_secret |
 | aws_batch | region; optional IAM access keys or use host IAM role |
 | azure_ml | access_token, subscription_id, resource_group, workspace_name, region |
-| oci | compartment_id and either config or a supported signer |
+| oci | compartment_id; either config with region/key_file, or auth_mode=api_key with tenancy, user, fingerprint, private_key_content, region and optional pass_phrase; alternatively auth_mode=instance_principal or resource_principal on a correctly configured OCI host |
 | vertex_ai | access_token, project_id, region |
 | lambda_cloud | api_key |
 | paperspace | api_token |
 | docker | docker_host and optionally allowed_images |
 | ssh_vps | docker_host using a supported SSH Docker endpoint and allowed_images |
-| local_pc | local Docker docker_host (Unix socket or Windows named pipe) and allowed_images |
+| local_pc | allowed_images; docker_host is optional and defaults to the local Docker environment (Unix socket or Windows named pipe) |
 
 Provider SDKs may require additional optional values such as a region, workspace, app name, compartment, SSH key, or API version. The adapter's credential constructor is authoritative; use the test endpoint to verify a connection.
 
